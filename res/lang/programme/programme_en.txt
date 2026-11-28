@@ -10,6 +10,9 @@ PRIMETIME     = Primetime
 NIGHTTIME     = Night time
 LOW_AUDIENCE  = Low audience
 HIGH_AUDIENCE = High audience
+PLANNER_EVENING_CONTRACTS    = Ad contracts of the evening
+PLANNER_EVENING_NO_CONTRACTS = No ad contracts
+PLANNER_EVENING_SPOTS        = Spots
 
 
 MOVIE_SPEED       = Pacing

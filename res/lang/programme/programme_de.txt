@@ -10,6 +10,9 @@ PRIMETIME     = Primetime
 NIGHTTIME     = Nachtprogramm
 LOW_AUDIENCE  = geringe Zuschauermenge
 HIGH_AUDIENCE = hohe Zuschauermenge
+PLANNER_EVENING_CONTRACTS    = Werbeverträge des Abends
+PLANNER_EVENING_NO_CONTRACTS = Keine Werbeverträge
+PLANNER_EVENING_SPOTS        = Spots
 
 
 MOVIE_SPEED       = Tempo

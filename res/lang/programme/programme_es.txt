@@ -10,6 +10,9 @@ PLANNER_MESSAGES     = Mensajes
 #NIGHTTIME     = 
 #LOW_AUDIENCE  = 
 #HIGH_AUDIENCE = 
+PLANNER_EVENING_CONTRACTS    = Ad contracts of the evening
+PLANNER_EVENING_NO_CONTRACTS = No ad contracts
+PLANNER_EVENING_SPOTS        = Spots
 
 
 MOVIE_SPEED       = Velocidad

@@ -332,3 +332,106 @@ Type ClassicModePauseTest Extends TTest
 		assertEqualsI(bc4.Attractions[0].Malfunction + 1, bc5.Attractions[0].Malfunction, "outage at 5 follows 4")
 	End Method
 End Type
+
+
+Type ClassicModePlannerTest Extends TTest
+	Field oldTimeGone:Long
+
+	Method InitTest() { before }
+		GameRules.Reset()
+		oldTimeGone = GetWorldTime().GetTimeGone()
+	End Method
+
+	Method ExitTest() { after }
+		GetWorldTime().SetTimeGone(oldTimeGone)
+		GameRules.Reset()
+	End Method
+
+	Method SetClassic()
+		GameRules.broadcastMode = TGameRules.BROADCASTMODE_CLASSIC
+	End Method
+
+	Method SetTime(day:Int, hour:Int, minute:Int)
+		GetWorldTime().SetTimeGone(GetWorldTime().GetTimeGoneForGameTime(0, day, hour, minute))
+	End Method
+
+	Method Test24hPageIsCalendarDay() { test }
+		assertEqualsI(24, TScreenHandler_ProgrammePlanner.GetSlotCount())
+		Local day:Int, hour:Int
+		For Local slot:Int = 0 To 23
+			TScreenHandler_ProgrammePlanner.GetSlotDayHour(4, slot, day, hour)
+			assertEqualsI(4, day, "day of slot " + slot)
+			assertEqualsI(slot, hour, "hour of slot " + slot)
+			assertEqualsI(slot, TScreenHandler_ProgrammePlanner.GetSlotForDayHour(4, 4, slot))
+		Next
+		'blocks behind the page are passed on unchanged (as before)
+		TScreenHandler_ProgrammePlanner.GetSlotDayHour(4, 25, day, hour)
+		assertEqualsI(4, day)
+		assertEqualsI(25, hour)
+		assertEqualsI(-1, TScreenHandler_ProgrammePlanner.GetSlotForDayHour(4, 5, 0))
+	End Method
+
+	Method TestEveningPageSlots() { test }
+		SetClassic()
+		assertEqualsI(7, TScreenHandler_ProgrammePlanner.GetSlotCount())
+		Local expectedDay:Int[] = [4, 4, 4, 4, 4, 4, 5]
+		Local expectedHour:Int[] = [18, 19, 20, 21, 22, 23, 0]
+		Local day:Int, hour:Int
+		For Local slot:Int = 0 Until 7
+			TScreenHandler_ProgrammePlanner.GetSlotDayHour(4, slot, day, hour)
+			assertEqualsI(expectedDay[slot], day, "day of slot " + slot)
+			assertEqualsI(expectedHour[slot], hour, "hour of slot " + slot)
+			assertEqualsI(slot, TScreenHandler_ProgrammePlanner.GetSlotForDayHour(4, day, hour), "slot of " + day + "/" + hour)
+		Next
+	End Method
+
+	Method TestEveningPageHidesOtherHours() { test }
+		SetClassic()
+		'the 0:00 slot of day 4 belongs to the evening of day 3
+		assertEqualsI(-1, TScreenHandler_ProgrammePlanner.GetSlotForDayHour(4, 4, 0))
+		assertEqualsI(6, TScreenHandler_ProgrammePlanner.GetSlotForDayHour(3, 4, 0))
+		'broadcast pause and next evening are not on the page
+		assertEqualsI(-1, TScreenHandler_ProgrammePlanner.GetSlotForDayHour(4, 4, 17))
+		assertEqualsI(-1, TScreenHandler_ProgrammePlanner.GetSlotForDayHour(4, 5, 1))
+		assertEqualsI(-1, TScreenHandler_ProgrammePlanner.GetSlotForDayHour(4, 5, 18))
+	End Method
+
+	Method TestEveningBlocksBehindPage() { test }
+		SetClassic()
+		'2nd block of a programme dropped at 0:00 -> 1:00 next day
+		Local day:Int, hour:Int
+		TScreenHandler_ProgrammePlanner.GetSlotDayHour(4, 7, day, hour)
+		assertEqualsI(5, day)
+		assertEqualsI(1, hour)
+		TScreenHandler_ProgrammePlanner.GetSlotDayHour(4, -1, day, hour)
+		assertEqualsI(4, day)
+		assertEqualsI(17, hour)
+	End Method
+
+	Method TestCurrentPage() { test }
+		SetTime(5, 0, 30)
+		assertEqualsI(5, TScreenHandler_ProgrammePlanner.GetCurrentPageDay(), "24h 0:30")
+		SetClassic()
+		assertEqualsI(4, TScreenHandler_ProgrammePlanner.GetCurrentPageDay(), "classic 0:30")
+		SetTime(5, 17, 0)
+		assertEqualsI(5, TScreenHandler_ProgrammePlanner.GetCurrentPageDay(), "classic 17:00")
+		SetTime(5, 23, 0)
+		assertEqualsI(5, TScreenHandler_ProgrammePlanner.GetCurrentPageDay(), "classic 23:00")
+	End Method
+
+	Method TestShownOnPage() { test }
+		Local base:TAdContractBase = New TAdContractBase
+		base.title = New TLocalizedString.Set("ad")
+		base.description = New TLocalizedString.Set("ad")
+		Local material:TBroadcastMaterial = New TAdvertisement.Create(New TAdContract.Create(base))
+		material.programmedDay = 5
+		material.programmedHour = 0
+		assertTrue(TScreenHandler_ProgrammePlanner.IsShownOnPage(material, 5), "24h day 5")
+		assertFalse(TScreenHandler_ProgrammePlanner.IsShownOnPage(material, 4), "24h day 4")
+		SetClassic()
+		assertTrue(TScreenHandler_ProgrammePlanner.IsShownOnPage(material, 4), "classic evening 4")
+		assertFalse(TScreenHandler_ProgrammePlanner.IsShownOnPage(material, 5), "classic evening 5")
+		material.programmedDay = -1
+		assertFalse(TScreenHandler_ProgrammePlanner.IsShownOnPage(material, 4), "not programmed")
+	End Method
+End Type

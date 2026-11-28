@@ -47,6 +47,8 @@ Type TScreenHandler_ProgrammePlanner
 	Global _eventListeners:TEventListenerBase[]
 	Global screenName:string = "screen_office_programmeplanner"
 	Global programmePlannerBackgroundOriginal:TImage
+	'broadcast mode the background was prepared for (-1 = not yet)
+	Global backgroundLayoutClassic:Int = -1
 
 
 	Function Initialize:Int()
@@ -253,6 +255,87 @@ Type TScreenHandler_ProgrammePlanner
 	End Function
 
 
+	'=== SLOT MAPPING ===
+	'24h mode: a planner page shows a calendar day, slot = hour (0-23)
+	'classic mode: a page shows one broadcast evening (eg. 18:00 of the
+	'page day up to 0:00 of the next day), slot = index in
+	'GameRules.GetEveningHours()
+
+	'amount of slots on a planner page
+	Function GetSlotCount:Int()
+		If GameRules.IsClassicMode() Then Return GameRules.GetEveningHourCount()
+		Return 24
+	End Function
+
+
+	'plan day and hour of the given slot on the given page
+	'slots behind the page (eg. later blocks of a programme) continue
+	'hour by hour
+	Function GetSlotDayHour(pageDay:Int, slot:Int, day:Int Var, hour:Int Var)
+		If Not GameRules.IsClassicMode()
+			day = pageDay
+			hour = slot
+			Return
+		EndIf
+
+		Local pageSlot:Int = Max(0, Min(GetSlotCount() - 1, slot))
+		GameRules.GetPlanDayAndHour(pageDay, pageSlot, day, hour)
+		If pageSlot <> slot
+			Local totalHour:Int = day * 24 + hour + (slot - pageSlot)
+			day = totalHour / 24
+			hour = totalHour Mod 24
+		EndIf
+	End Function
+
+
+	'slot showing the given plan day and hour on the given page
+	'returns -1 if that hour is not shown on the page
+	Function GetSlotForDayHour:Int(pageDay:Int, day:Int, hour:Int)
+		If Not GameRules.IsClassicMode()
+			If day <> pageDay Then Return -1
+			Return hour
+		EndIf
+
+		Local slotDay:Int, slotHour:Int
+		For Local slot:Int = 0 Until GetSlotCount()
+			GetSlotDayHour(pageDay, slot, slotDay, slotHour)
+			If slotDay = day And slotHour = hour Then Return slot
+		Next
+		Return -1
+	End Function
+
+
+	'page (calendar day or evening) containing the current game time
+	Function GetCurrentPageDay:Int()
+		Return GameRules.GetEveningDay(GetWorldTime().GetDay(), GetWorldTime().GetDayHour())
+	End Function
+
+
+	'evening (classic mode) or day (24h mode) shown in the planner
+	Function GetDisplayedEveningDay:Int()
+		If planningDay = -1 Then Return GetCurrentPageDay()
+		Return planningDay
+	End Function
+
+
+	'returns whether the material is shown on the given page
+	Function IsShownOnPage:Int(material:TBroadcastMaterial, pageDay:Int)
+		If Not GameRules.IsClassicMode() Then Return material.IsProgrammedForDay(pageDay)
+		If material.programmedDay = -1 Then Return False
+		Return GetSlotForDayHour(pageDay, material.programmedDay, material.programmedHour) >= 0
+	End Function
+
+
+	'adjust slot lists and background to the current broadcast mode
+	Function ApplySlotLayout:Int()
+		GuiListProgrammes.SetSlotCount(GetSlotCount())
+		GuiListAdvertisements.SetSlotCount(GetSlotCount())
+		If backgroundLayoutClassic <> GameRules.IsClassicMode()
+			InitProgrammePlannerBackground()
+		EndIf
+	End Function
+
+
 	Function ResetSlotOverlays:Int(slotType:Int = -1)
 		For Local i:Int = 0 To 23
 			If slotType = TVTBroadcastMaterialType.PROGRAMME
@@ -451,7 +534,7 @@ Type TScreenHandler_ProgrammePlanner
 
 		SetAlpha oldColA * 0.65 + Float(Min(0.15, Max(-0.20, Sin(MilliSecs() / 6) * 0.20)))
 
-		For Local i:Int = 0 To 23
+		For Local i:Int = 0 Until GetSlotCount()
 			Local overlayedCount:Int = 0
 			Local mode1:Int = GetSlotOverlay(i, TVTBroadcastMaterialType.PROGRAMME)
 			Local mode2:Int = GetSlotOverlay(i, TVTBroadcastMaterialType.ADVERTISEMENT)
@@ -515,15 +598,19 @@ Type TScreenHandler_ProgrammePlanner
 		SetAlpha oldColA * 0.30
 		SetColor 170,30,0
 		local d:Int = GetWorldTime().GetDay()
-		For Local i:Int = 0 To 23
-			If plan.IsLockedSlot(TVTBroadcastMaterialType.PROGRAMME, d, i)
+		For Local i:Int = 0 Until GetSlotCount()
+			Local slotDay:Int = d
+			Local slotHour:Int = i
+			If GameRules.IsClassicMode() Then GetSlotDayHour(planningDay, i, slotDay, slotHour)
+
+			If plan.IsLockedSlot(TVTBroadcastMaterialType.PROGRAMME, slotDay, slotHour)
 				If i < 12
 					slotOverlaysBlock.DrawArea(45, 5 + i*30, 205, 30)
 				Else
 					slotOverlaysBlock.DrawArea(380, 5 + i*30, 205, 30)
 				EndIf
 			EndIf
-			If plan.IsLockedSlot(TVTBroadcastMaterialType.ADVERTISEMENT, d, i)
+			If plan.IsLockedSlot(TVTBroadcastMaterialType.ADVERTISEMENT, slotDay, slotHour)
 				If i < 12
 					slotOverlaysBlock.DrawArea(45 + 205, 5 + i*30, 85, 30)
 				Else
@@ -544,7 +631,7 @@ Type TScreenHandler_ProgrammePlanner
 	' with "planner" as active screen while already being there)
 	Function onLoadSavegame:Int(triggerEvent:TEventBase)
 		'important: change back to current planning day
-		ChangePlanningDay(GetWorldTime().GetDay())
+		ChangePlanningDay(GetCurrentPageDay())
 	End Function
 
 
@@ -558,6 +645,8 @@ Type TScreenHandler_ProgrammePlanner
 		draggedGuiProgrammePlanElement = Null
 		'remove all entries, also the dragged ones
 		RemoveAllGuiElements(True)
+		'24h or evening layout
+		ApplySlotLayout()
 
 
 		'local plan:TPlayerProgrammePlan = GetPlayerProgrammePlan(currentRoom.owner)
@@ -569,7 +658,7 @@ Type TScreenHandler_ProgrammePlanner
 		'=== INITIALIZE VIEW ===
 		'set the planning day to the current one and recreate all gui
 		'elements
-		ChangePlanningDay(GetWorldTime().GetDay())
+		ChangePlanningDay(GetCurrentPageDay())
 		'ChangePlanningDay already refreshes all gui elements
 		'InvalidateGUIElements()
 	End Function
@@ -626,7 +715,7 @@ Type TScreenHandler_ProgrammePlanner
 
 	'change to new day
 	Function onChangeGameDay:Int( triggerEvent:TEventBase )
-		ChangePlanningDay(GetWorldTime().GetDay())
+		ChangePlanningDay(GetCurrentPageDay())
 	End Function
 
 
@@ -775,8 +864,10 @@ Type TScreenHandler_ProgrammePlanner
 			'eg. live programme or programmes with a time slot
 			If receiverList = GuiListProgrammes
 				local plan:TPlayerProgrammePlan = GetPlayerProgrammePlan( GetPlayerBase().playerID )
+				Local slotDay:Int, slotHour:Int
+				GetSlotDayHour(planningDay, slot, slotDay, slotHour)
 
-				if plan and plan.ProgrammePlaceable(item.broadcastMaterial, planningDay, slot) = -1
+				if plan and plan.ProgrammePlaceable(item.broadcastMaterial, slotDay, slotHour) = -1
 					triggerEvent.SetVeto()
 					Return False
 				endif
@@ -845,10 +936,12 @@ Type TScreenHandler_ProgrammePlanner
 			'loop over all slots affected by this event
 			Local pp:TPlayerProgrammePlan = GetPlayerProgrammePlan(currentRoom.owner)
 			For Local currentSlot:Int = slot Until slot + item.broadcastMaterial.GetBlocks(receiverList.isType)
+				Local slotDay:Int, slotHour:Int
+				GetSlotDayHour(planningDay, currentSlot, slotDay, slotHour)
 				'stop adding to a locked slots or slots occupied by a partially
 				'locked programme
 				'also stops if the slot is used by a not-controllable programme
-				If Not pp.IsModifiableSlot(receiverList.isType, planningDay, currentSlot)
+				If Not pp.IsModifiableSlot(receiverList.isType, slotDay, slotHour)
 					triggerEvent.SetVeto()
 				EndIf
 			Next
@@ -986,6 +1079,9 @@ Type TScreenHandler_ProgrammePlanner
 		EndIf
 
 
+		Local slotDay:Int, slotHour:Int
+		GetSlotDayHour(planningDay, slot, slotDay, slotHour)
+
 		If list = GuiListProgrammes
 			'is the gui item coming from another day?
 			'remove it from there (was "silenced" during automatic mode)
@@ -996,12 +1092,12 @@ Type TScreenHandler_ProgrammePlanner
 				EndIf
 			EndIf
 
-			If Not GetPlayerProgrammePlan(currentRoom.owner).SetProgrammeSlot(item.broadcastMaterial, planningDay, slot)
+			If Not GetPlayerProgrammePlan(currentRoom.owner).SetProgrammeSlot(item.broadcastMaterial, slotDay, slotHour)
 				TLogger.Log("onAddItemToSlotList()", "Dropped item on programmelist - adding to programmeplan at "+slot+":00 - FAILED", LOG_WARNING)
 				Return False
 			EndIf
 		ElseIf list = GuiListAdvertisements
-			If Not GetPlayerProgrammePlan(currentRoom.owner).SetAdvertisementSlot(item.broadcastMaterial, planningDay, slot)
+			If Not GetPlayerProgrammePlan(currentRoom.owner).SetAdvertisementSlot(item.broadcastMaterial, slotDay, slotHour)
 				TLogger.Log("onAddItemToSlotList()", "Dropped item on adlist - adding to programmeplan at "+slot+":00 - FAILED", LOG_ERROR)
 				Return False
 			EndIf
@@ -1025,12 +1121,15 @@ Type TScreenHandler_ProgrammePlanner
 		Local pp:TPlayerProgrammePlan = GetPlayerProgrammePlan(currentRoom.owner)
 		'loop over all slots affected by this event - except
 		'the broadcastmaterial is already placed at the given spot
-		If item.broadcastMaterial <> pp.GetObject(list.isType, planningDay, slot)
+		Local slotDay:Int, slotHour:Int
+		GetSlotDayHour(planningDay, slot, slotDay, slotHour)
+		If item.broadcastMaterial <> pp.GetObject(list.isType, slotDay, slotHour)
 			For Local currentSlot:Int = slot Until slot + item.broadcastMaterial.GetBlocks()
+				GetSlotDayHour(planningDay, currentSlot, slotDay, slotHour)
 				'stop adding to a locked slots or slots occupied by a partially
 				'locked programme
 				'also stops if the slot is used by a not-controllable programme
-				If Not pp.IsModifiableSlot(list.isType, planningDay, currentSlot)
+				If Not pp.IsModifiableSlot(list.isType, slotDay, slotHour)
 					triggerEvent.SetVeto()
 					Return False
 				EndIf
@@ -1140,8 +1239,11 @@ Type TScreenHandler_ProgrammePlanner
 
 		DrawSlotOverlays()
 
+		'classic mode: the right column shows the ad contracts
+		If GameRules.IsClassicMode() Then DrawEveningContracts()
+
 		'overlay old days
-		If GetWorldTime().GetDay() > planningDay
+		If GetCurrentPageDay() > planningDay
 			SetColor 100,100,100
 			SetAlpha 0.5
 			DrawRect(5,5,675,400)
@@ -1154,9 +1256,9 @@ Type TScreenHandler_ProgrammePlanner
 
 		'time indicator
 		Local col:SColor8
-		If planningDay = GetWorldTime().GetDay()
+		If planningDay = GetCurrentPageDay()
 			col = new SColor8(0, 80, 0)
-		ElseIf planningDay < GetWorldTime().GetDay()
+		ElseIf planningDay < GetCurrentPageDay()
 			col = new SColor8(90, 90, 0)
 		Else
 			col = new SColor8(50, 50, 50)
@@ -1252,7 +1354,7 @@ endrem
 		currentRoom = room
 
 		'if not initialized, do so
-		If planningDay = -1 Then planningDay = GetWorldTime().GetDay()
+		If planningDay = -1 Then planningDay = GetCurrentPageDay()
 
 		'reset and refresh locked slots of this day
 		ResetSlotOverlays()
@@ -1264,7 +1366,11 @@ endrem
 		If draggedGuiProgrammePlanElement
 			Local programme:TProgramme = TProgramme(draggedGuiProgrammePlanElement.broadcastMaterial)
 
-			If programme
+			'classic mode: mark the slots of the evening the programme
+			'can start at
+			If programme And GameRules.IsClassicMode()
+				SetEveningSlotOverlays(programme, pp)
+			ElseIf programme
 				Local programmeStartDay:Int = GetWorldTime().GetDay(programme.data.releaseTime)
 				Local programmeEndDay:Int = GetWorldTime().GetDay(programme.data.releaseTime + programme.GetBlocks() * TWorldTime.HOURLENGTH)
 
@@ -1446,13 +1552,15 @@ endrem
 		Local day:Int = GetWorldTime().GetDay()
 		Local hour:Int = GetWorldTime().GetDayHour()
 		Local minute:Int = GetWorldTime().GetDayMinute()
-		For Local i:Int = 0 To 23
-			If Not TPlayerProgrammePlan.IsUseableTimeSlot(TVTBroadcastMaterialType.PROGRAMME, planningDay, i, day, hour, minute)
+		For Local i:Int = 0 Until GetSlotCount()
+			Local slotDay:Int, slotHour:Int
+			GetSlotDayHour(planningDay, i, slotDay, slotHour)
+			If Not TPlayerProgrammePlan.IsUseableTimeSlot(TVTBroadcastMaterialType.PROGRAMME, slotDay, slotHour, day, hour, minute)
 				GuiListProgrammes.SetSlotState(i, 2)
 			Else
 				GuiListProgrammes.SetSlotState(i, 0)
 			EndIf
-			If Not TPlayerProgrammePlan.IsUseableTimeSlot(TVTBroadcastMaterialType.ADVERTISEMENT, planningDay, i, day, hour, minute)
+			If Not TPlayerProgrammePlan.IsUseableTimeSlot(TVTBroadcastMaterialType.ADVERTISEMENT, slotDay, slotHour, day, hour, minute)
 				GuiListAdvertisements.SetSlotState(i, 2)
 			Else
 				GuiListAdvertisements.SetSlotState(i, 0)
@@ -1502,7 +1610,7 @@ endrem
 		EndIf
 		'home for going to the current day, up/down for changing by exactly one day
 		If KEYMANAGER.isHit(KEY_HOME)
-			ChangePlanningDay(GetWorldTime().GetDay())
+			ChangePlanningDay(GetCurrentPageDay())
 		ElseIf KEYMANAGER.isHit(KEY_UP)
 			ChangePlanningDay(planningDay-1)
 		ElseIf KEYMANAGER.isHit(KEY_DOWN)
@@ -1615,6 +1723,96 @@ endrem
 
 
 	'=== COMMON FUNCTIONS / HELPERS ===
+
+	'classic mode: mark the slots of the shown evening a programme with
+	'a broadcast time slot or a live time can start at (green) or not (red)
+	Function SetEveningSlotOverlays(programme:TProgramme, plan:TPlayerProgrammePlan)
+		If Not programme.licence.HasBroadcastTimeSlot() And Not programme.licence.IsLive() Then Return
+
+		Local slotDay:Int, slotHour:Int
+		For Local i:Int = 0 Until GetSlotCount()
+			GetSlotDayHour(planningDay, i, slotDay, slotHour)
+			If plan.ProgrammePlaceable(programme, slotDay, slotHour) = -1
+				EnableSlotOverlay(i, TVTBroadcastMaterialType.PROGRAMME, 2)
+			Else
+				EnableSlotOverlay(i, TVTBroadcastMaterialType.PROGRAMME, 1)
+			EndIf
+		Next
+	End Function
+
+
+	'classic mode: overview of the ad contracts in the right column
+	'(spots sent / spots required, days left as of the shown evening)
+	Function DrawEveningContracts()
+		If Not currentRoom Then Return
+		Local collection:TPlayerProgrammeCollection = GetPlayerProgrammeCollection(currentRoom.owner)
+		If Not collection Then Return
+
+		Local eveningDay:Int = GetDisplayedEveningDay()
+
+		'sort by days left (most urgent first)
+		Local contracts:TAdContract[]
+		For Local contract:TAdContract = EachIn collection.GetAdContracts()
+			contracts :+ [contract]
+		Next
+		For Local i:Int = 1 Until contracts.length
+			Local contract:TAdContract = contracts[i]
+			Local j:Int = i - 1
+			While j >= 0 And contracts[j].GetDaysLeft(eveningDay) > contract.GetDaysLeft(eveningDay)
+				contracts[j + 1] = contracts[j]
+				j :- 1
+			Wend
+			contracts[j + 1] = contract
+		Next
+
+		Local x:Int = 350
+		Local y:Int = 12
+		Local w:Int = 310
+		Local colSpotsW:Int = 60
+		Local colDaysW:Int = 45
+		Local titleW:Int = w - colSpotsW - colDaysW - 10
+		Local headerColor:SColor8 = New SColor8(75, 75, 75)
+		Local textColor:SColor8 = New SColor8(50, 50, 50)
+		Local urgentColor:SColor8 = New SColor8(140, 40, 40)
+		Local fTitle:TBitmapFont = GetBitmapFont("default", 11, BOLDFONT)
+		Local fB:TBitmapFont = GetBitmapFont("default", 9, BOLDFONT)
+		Local f:TBitmapFont = GetBitmapFont("default", 10)
+
+		fTitle.DrawBox(GetLocale("PLANNER_EVENING_CONTRACTS"), x, y, w, 20, sALIGN_LEFT_CENTER, headerColor, EDrawTextEffect.Emboss, 0.2)
+		y :+ 24
+		fB.DrawBox(GetLocale("PLANNER_EVENING_SPOTS"), x + titleW + 10, y, colSpotsW, 14, sALIGN_RIGHT_CENTER, headerColor)
+		fB.DrawBox(GetLocale("DAYS"), x + w - colDaysW, y, colDaysW, 14, sALIGN_RIGHT_CENTER, headerColor)
+		y :+ 15
+
+		Local oldCol:SColor8; GetColor(oldCol)
+		Local oldA:Float = GetAlpha()
+		SetColor 75, 75, 75
+		SetAlpha 0.5 * oldA
+		DrawRect(x, y, w, 1)
+		SetColor(oldCol)
+		SetAlpha(oldA)
+		y :+ 4
+
+		If contracts.length = 0
+			f.DrawBox(GetLocale("PLANNER_EVENING_NO_CONTRACTS"), x, y, w, 18, sALIGN_LEFT_CENTER, textColor)
+			Return
+		EndIf
+
+		For Local contract:TAdContract = EachIn contracts
+			'keep inside the column
+			If y + 18 > 360 Then Exit
+
+			Local daysLeft:Int = contract.GetDaysLeft(eveningDay)
+			Local color:SColor8 = textColor
+			If daysLeft <= 1 Then color = urgentColor
+
+			f.DrawBox(contract.GetTitle(), x, y, titleW, 18, sALIGN_LEFT_CENTER, color)
+			f.DrawBox(contract.GetSpotsSent() + "/" + contract.GetSpotCount(), x + titleW + 10, y, colSpotsW, 18, sALIGN_RIGHT_CENTER, color)
+			f.DrawBox(daysLeft, x + w - colDaysW, y, colDaysW, 18, sALIGN_RIGHT_CENTER, color)
+			y :+ 18
+		Next
+	End Function
+
 
 
 	Function CreateNextEpisodeOrCopyByShortcut:Int(item:TGUIProgrammePlanElement)
@@ -1732,6 +1930,8 @@ endrem
 				'->ONLY keeps newly created, not ones dragged from a slot
 				'also marks all gui elements for refresh
 				RemoveAllGuiElements(False)
+				'24h or evening layout
+				ApplySlotLayout()
 
 				Local dragged:TGuiProgrammePlanElement = draggedGuiProgrammePlanElement
 				If dragged And dayChanged
@@ -1872,7 +2072,7 @@ endrem
 		For Local guiObject:TGuiProgrammePlanElement = EachIn GuiListProgrammes._slots
 			If guiObject.isDragged() Then Continue
 			'check if programmed on the current day
-			If guiObject.broadcastMaterial.isProgrammedForDay(currDay) Then Continue
+			If IsShownOnPage(guiObject.broadcastMaterial, currDay) Then Continue
 			'print "GuiListProgramme has obsolete programme: "+guiObject.broadcastMaterial.GetTitle()
 			guiObject.remove()
 			guiObject = Null
@@ -1880,7 +2080,7 @@ endrem
 		For Local guiObject:TGuiProgrammePlanElement = EachIn GuiListAdvertisements._slots
 			If guiObject.isDragged() Then Continue
 			'check if programmed on the current day
-			If guiObject.broadcastMaterial.isProgrammedForDay(currDay) Then Continue
+			If IsShownOnPage(guiObject.broadcastMaterial, currDay) Then Continue
 			'print "GuiListAdvertisement has obsolete ad: "+guiObject.broadcastMaterial.GetTitle()
 			guiObject.remove()
 			guiObject = Null
@@ -1888,8 +2088,14 @@ endrem
 
 
 		'===== CREATE NEW =====
+		'time span of the page (24h: 0-23 of the day, classic: the evening)
+		Local spanStartDay:Int, spanStartHour:Int
+		Local spanEndDay:Int, spanEndHour:Int
+		GetSlotDayHour(currDay, 0, spanStartDay, spanStartHour)
+		GetSlotDayHour(currDay, GetSlotCount() - 1, spanEndDay, spanEndHour)
+
 		'create missing gui elements for all programmes/ads
-		Local daysProgramme:TBroadcastMaterial[] = GetPlayerProgrammePlan(currentRoom.owner).GetProgrammesInTimeSpan(currDay, 0, currDay, 23)
+		Local daysProgramme:TBroadcastMaterial[] = GetPlayerProgrammePlan(currentRoom.owner).GetProgrammesInTimeSpan(spanStartDay, spanStartHour, spanEndDay, spanEndHour)
 		Local repairBrokenAd:Int = False
 		Local repairBrokenProgramme:Int = False
 		For Local obj:TBroadcastMaterial = EachIn daysProgramme
@@ -1907,6 +2113,10 @@ endrem
 			If obj.programmedDay = -1 And obj.programmedHour = -1
 				repairBrokenProgramme = True
 				Continue
+			'classic: only the evening is shown (programmes started
+			'earlier cannot reach into the broadcast window)
+			ElseIf GameRules.IsClassicMode()
+				If GetSlotForDayHour(currDay, obj.programmedDay, obj.programmedHour) < 0 Then Continue
 			'today or yesterday ending after midnight
 			ElseIf obj.programmedDay = currDay Or (obj.programmedDay+1 = currDay And obj.programmedHour + obj.GetBlocks() > 24)
 				'ok
@@ -1945,7 +2155,9 @@ endrem
 			Local block:TGUIProgrammePlanElement = New TGUIProgrammePlanElement.CreateWithBroadcastMaterial(obj)
 			'print "ADD GuiListProgramme - missed new programme: "+obj.GetTitle() +" (programmedDay="+obj.programmedDay+", currDay="+currDay+") -> created block:"+block._id
 
-			If Not GuiListProgrammes.addItem(block, String(obj.programmedHour))
+			Local slot:Int = obj.programmedHour
+			If GameRules.IsClassicMode() Then slot = GetSlotForDayHour(currDay, obj.programmedDay, obj.programmedHour)
+			If Not GuiListProgrammes.addItem(block, String(slot))
 				Print "ADD ERROR - could not add programme"
 			Else
 				'set value so a dropped block will get the correct ghost image
@@ -1955,7 +2167,7 @@ endrem
 
 
 		'ad list (can contain ads, programmes, ...)
-		Local daysAdvertisements:TBroadcastMaterial[] = GetPlayerProgrammePlan(currentRoom.owner).GetAdvertisementsInTimeSpan(currDay, 0, currDay, 23)
+		Local daysAdvertisements:TBroadcastMaterial[] = GetPlayerProgrammePlan(currentRoom.owner).GetAdvertisementsInTimeSpan(spanStartDay, spanStartHour, spanEndDay, spanEndHour)
 		For Local obj:TBroadcastMaterial = EachIn daysAdvertisements
 			If Not obj Then Continue
 
@@ -1965,6 +2177,10 @@ endrem
 			If obj.programmedDay = -1 And obj.programmedHour = -1
 				repairBrokenAd = True
 				Continue
+			EndIf
+			'classic: only the evening is shown
+			If GameRules.IsClassicMode()
+				If GetSlotForDayHour(currDay, obj.programmedDay, obj.programmedHour) < 0 Then Continue
 			EndIf
 
 			'DAYCHANGE
@@ -1995,7 +2211,9 @@ endrem
 			Local block:TGUIProgrammePlanElement = New TGUIProgrammePlanElement.CreateWithBroadcastMaterial(obj, "programmePlanner")
 			'print "ADD GuiListAdvertisements - missed new advertisement: "+obj.GetTitle()
 
-			If Not GuiListAdvertisements.addItem(block, String(obj.programmedHour))
+			Local slot:Int = obj.programmedHour
+			If GameRules.IsClassicMode() Then slot = GetSlotForDayHour(currDay, obj.programmedDay, obj.programmedHour)
+			If Not GuiListAdvertisements.addItem(block, String(slot))
 				Print "ADD ERROR - could not add advertisement"
 			EndIf
 		Next
@@ -2044,6 +2262,12 @@ endrem
 
 		Local gfx_ProgrammeBlock1:TImage = GetSpriteFromRegistry("pp_programmeblock1").GetImage()
 		Local gfx_AdBlock1:TImage = GetSpriteFromRegistry("pp_adblock1").GetImage()
+
+		backgroundLayoutClassic = GameRules.IsClassicMode()
+		If backgroundLayoutClassic
+			InitEveningPlannerBackground(roomImg, Pix, gfx_ProgrammeBlock1, gfx_AdBlock1)
+			Return True
+		EndIf
 
 
 		'block"shade" on bg
@@ -2097,6 +2321,66 @@ endrem
 
 		SetAlpha oldA
 
+
+		'reset target for font
+		TBitmapFont.setRenderTarget(Null)
+	End Function
+
+
+	'classic mode background: one evening in the left column, the right
+	'column is left free (ad contract overview)
+	Function InitEveningPlannerBackground(roomImg:TImage, Pix:TPixmap, gfx_ProgrammeBlock1:TImage, gfx_AdBlock1:TImage)
+		Local slotCount:Int = GetSlotCount()
+
+		'hide the hour plates of unused slots (paint with background colour)
+		Local bgColor:Int = ReadPixel(Pix, 300, 200)
+		For Local plateY:Int = 5 Until 5 + 12 * 30
+			For Local plateX:Int = 5 Until 45
+				If plateY >= 5 + slotCount * 30 Then WritePixel(Pix, plateX, plateY, bgColor)
+				WritePixel(Pix, plateX + 335, plateY, bgColor)
+			Next
+		Next
+
+		'block"shade" on bg
+		Local shadeColor:TColor = TColor.CreateGrey(200, 0.3)
+		For Local j:Int = 0 Until slotCount
+			DrawImageOnImage(gfx_Programmeblock1, Pix, 45, 5 + j * 30, shadeColor)
+			DrawImageOnImage(gfx_Adblock1, Pix, 45 + ImageWidth(gfx_Programmeblock1), 5 + j * 30, shadeColor)
+		Next
+
+		'set target for font
+		TBitmapFont.setRenderTarget(roomImg)
+
+		Local fontColor:SColor8 = new SColor8(240, 240, 240, int(0.75*255))
+		Local hintColor:SColor8 = new SColor8(75, 75, 75)
+		Local hintColorGood:SColor8 = new SColor8(60,110,60)
+		Local hintColorBad:SColor8 = new SColor8(110,60,60)
+		Local f:TBitmapFont = GetBitmapFont("default", 9)
+		Local fB:TBitmapFont = GetBitmapFont("default", 9, BOLDFONT)
+		Local oldA:Float = GetAlpha()
+
+		For Local j:Int = 0 Until slotCount
+			Local hour:Int = GameRules.GetEveningHourAt(j)
+
+			'only hour, not hour:00
+			Local text:String = hour
+			If hour < 10 Then text = "0" + text
+			GetBitmapFontManager().baseFontBold.DrawBox( text, 6, 5 + j * 30, 39, 30, sALIGN_CENTER_CENTER, fontColor, EDrawTextEffect.Shadow, 0.25)
+
+			'hints for primetime/nighttime
+			If hour > 0 and hour <= 6
+				SetAlpha 0.8 * oldA
+				fB.DrawBox(GetLocale("NIGHTTIME"), 48, 5 + j*30, 205 - 2*10, 15, sALIGN_LEFT_CENTER, hintColor)
+				SetAlpha 0.7 * oldA
+				f.DrawBox(GetLocale("LOW_AUDIENCE"), 48, 5 + j*30 + 15, 205 - 2*10, 15, sALIGN_LEFT_CENTER, hintColorBad)
+			ElseIf hour >= 19 And hour <= 23
+				SetAlpha 0.8 * oldA
+				fB.DrawBox(GetLocale("PRIMETIME"), 48, 5 + j*30, 205 - 2*10, 15, sALIGN_LEFT_CENTER, hintColor)
+				SetAlpha 0.7 * oldA
+				f.DrawBox(GetLocale("HIGH_AUDIENCE"), 48, 5 + j*30 + 15, 205 - 2*10, 15, sALIGN_LEFT_CENTER, hintColorGood)
+			EndIf
+		Next
+		SetAlpha oldA
 
 		'reset target for font
 		TBitmapFont.setRenderTarget(Null)

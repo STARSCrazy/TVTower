@@ -10,6 +10,9 @@ PRIMETIME     = Прайм-тайм
 NIGHTTIME     = Нічний час
 LOW_AUDIENCE  = Низька аудиторія
 HIGH_AUDIENCE = Велика аудиторія
+PLANNER_EVENING_CONTRACTS    = Ad contracts of the evening
+PLANNER_EVENING_NO_CONTRACTS = No ad contracts
+PLANNER_EVENING_SPOTS        = Spots
 
 
 MOVIE_SPEED       = Ритм

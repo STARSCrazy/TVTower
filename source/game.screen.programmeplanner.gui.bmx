@@ -304,7 +304,7 @@ Type TGUIProgrammePlanElement Extends TGUIGameListItem
 					startSlot = Self.lastSlot
 				EndIf
 				If startSlot+i-1 < 0 Then Continue
-				If startSlot+i-1 >= 24 Then Continue
+				If startSlot+i-1 >= GetListSlotAmount() Then Continue
 			EndIf
 			drawPos = GetBlockPos(i)
 
@@ -357,6 +357,16 @@ Type TGUIProgrammePlanElement Extends TGUIGameListItem
 			End Select
 		Next
 		Return titleIsVisible
+	End Method
+
+
+	'amount of slots of the list the element is (or was) placed in
+	'(24 hours - or the hours of an evening in classic mode)
+	Method GetListSlotAmount:Int()
+		Local list:TGUISlotList = inList
+		If Not list Then list = lastList
+		If list And list.GetSlotAmount() > 0 Then Return list.GetSlotAmount()
+		Return 24
 	End Method
 
 
@@ -735,6 +745,22 @@ Type TGUIProgrammePlanSlotList Extends TGUISlotList
 		SetSlotMinDimension(blockDimension.GetIntX(), blockDimension.GetIntY())
 
 		Self.SetEntryDisplacement(slotBackground.area.w + displaceX , -12 * slotBackground.area.h, 12) '12 is stepping
+	End Method
+
+
+	'adjust the amount of slots (24 hours or the hours of an evening)
+	'the first 12 slots are placed in the left column, others in the
+	'right one
+	Method SetSlotCount:Int(count:Int)
+		If count = GetSlotAmount() Then Return False
+
+		SetItemLimit(count)
+		Local slotW:Int = slotBackground.area.w
+		Local slotH:Int = slotBackground.area.h
+		zoneLeft.SetWH(slotW, Min(12, count) * slotH)
+		zoneRight.SetWH(slotW, Max(0, count - 12) * slotH)
+		InvalidateLayout()
+		Return True
 	End Method
 
 
