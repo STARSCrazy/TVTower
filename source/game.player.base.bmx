@@ -104,6 +104,14 @@ Function GetPlayerBase:TPlayerBase(playerID:int=-1)
 	Return TPlayerBaseCollection.GetInstance().Get(playerID)
 End Function
 
+'lets the difficulty collection know who is AI-controlled right now
+Function _IsPlayerAIControlled:int(playerID:int)
+	if playerID <= 0 then return False
+	local player:TPlayerBase = TPlayerBaseCollection.GetInstance().Get(playerID)
+	return player and player.IsAIControlled()
+End Function
+TPlayerDifficultyCollection._isAIControlledCallback = _IsPlayerAIControlled
+
 Function GetObservedPlayerID:int()
 	Return TPlayerBaseCollection.GetInstance().GetObservedPlayerID()
 End Function
@@ -529,7 +537,14 @@ endrem
 	End Method
 
 
+	'returns the difficulty (economy values) used for this player
+	'AI-controlled players use "normal" if configured so (decided by the
+	'current control type, so it also follows control switches)
 	Method GetDifficulty:TPlayerDifficulty()
+		if GetPlayerDifficultyCollection().UsesNormalEconomy(playerID)
+			return GetPlayerDifficulty("normal")
+		endif
+
 		if not difficulty
 			'try to obtain difficulty object from savegame
 			local diff:TPlayerDifficulty = GetPlayerDifficulty(playerId)
@@ -588,6 +603,11 @@ endrem
 
 	Method IsLocalAI:Int()
 		Return playerType = TPlayerBase.PLAYERTYPE_LOCAL_AI
+	End Method
+
+
+	Method IsAIControlled:Int()
+		Return IsLocalAI() or IsRemoteAI()
 	End Method
 
 

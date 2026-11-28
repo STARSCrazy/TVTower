@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <difficulties>
+	<!--1 = AI-controlled players always use the "normal" economy values; their difficulty then only sets the AI skill. 0 = AI players use the economy values of their difficulty-->
+	<aiUsesNormalEconomy value="1"/>
 	<easy>
 		<startMoney value="750000"/>
 		<startCredit value="250000"/>

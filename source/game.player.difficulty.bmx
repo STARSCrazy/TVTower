@@ -7,8 +7,14 @@ Import "Dig/base.util.data.xmlstorage.bmx"
 
 Type TPlayerDifficultyCollection Extends TGameObjectCollection
 	Field _initializedDefaults:int = False {nosave} 'initialize each time
+	'AI-controlled players always use the "normal" economy (the menu
+	'difficulty then only sets the AI skill); read from the config
+	Field _aiUsesNormalEconomy:int = True {nosave}
 	Global _basePath:String = ""
 	Global _instance:TPlayerDifficultyCollection
+	'set by the player module (avoids a circular import): returns
+	'whether the given player is currently controlled by an AI
+	Global _isAIControlledCallback:int(playerID:int)
 
 
 	Function GetInstance:TPlayerDifficultyCollection()
@@ -38,6 +44,8 @@ Type TPlayerDifficultyCollection Extends TGameObjectCollection
 		Add(easy)
 		Add(normal)
 		Add(hard)
+
+		_aiUsesNormalEconomy = difficultyConfig.GetInt("aiUsesNormalEconomy", 1) <> 0
 
 		_initializedDefaults = True
 
@@ -118,6 +126,33 @@ Type TPlayerDifficultyCollection Extends TGameObjectCollection
 	End Method
 
 
+	'returns the difficulty (economy values) to use for the given player
+	'AI-controlled players use "normal" if configured so
+	Method GetByPlayer:TPlayerDifficulty(playerID:int)
+		if UsesNormalEconomy(playerID) then return GetByGUID("normal")
+		return GetByGUID(string(playerID))
+	End Method
+
+
+	Method UsesNormalEconomy:int(playerID:int)
+		if not GetAIUsesNormalEconomy() then return False
+		if not _isAIControlledCallback then return False
+		return _isAIControlledCallback(playerID)
+	End Method
+
+
+	Method GetAIUsesNormalEconomy:int()
+		if not _initializedDefaults then InitializeDefaults()
+		return _aiUsesNormalEconomy
+	End Method
+
+
+	Method SetAIUsesNormalEconomy(bool:int)
+		if not _initializedDefaults then InitializeDefaults()
+		_aiUsesNormalEconomy = bool
+	End Method
+
+
 	Method AddToPlayer:int(playerID:int, difficulty:TPlayerDifficulty)
 		entries.Insert(string(playerID), difficulty)
 	End Method
@@ -135,7 +170,7 @@ Function GetPlayerDifficulty:TPlayerDifficulty(GUID:string)
 End Function
 
 Function GetPlayerDifficulty:TPlayerDifficulty(player:Int)
-	Return GetPlayerDifficulty(String(player))
+	Return TPlayerDifficultyCollection.GetInstance().GetByPlayer(player)
 End Function
 
 
