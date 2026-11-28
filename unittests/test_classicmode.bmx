@@ -1,0 +1,114 @@
+Type ClassicModeRulesTest Extends TTest
+	Method InitTest() { before }
+		GameRules.Reset()
+	End Method
+
+	Method ExitTest() { after }
+		GameRules.Reset()
+	End Method
+
+	Method SetClassic()
+		GameRules.broadcastMode = TGameRules.BROADCASTMODE_CLASSIC
+	End Method
+
+	Method TestDefaultIs24h() { test }
+		assertFalse(GameRules.IsClassicMode())
+		For Local h:Int = 0 To 23
+			assertTrue(GameRules.IsBroadcastHour(h), "broadcast hour " + h)
+			assertTrue(GameRules.IsWorkdayHour(h), "workday hour " + h)
+		Next
+		assertEqualsI(24, GameRules.GetEveningHours().Length)
+		assertEqualsI(5, GameRules.GetEveningDay(5, 0))
+	End Method
+
+	Method TestClassicBroadcastHours() { test }
+		SetClassic()
+		assertTrue(GameRules.IsClassicMode())
+		For Local h:Int = 0 To 23
+			Local expected:Int = (h >= 18 Or h = 0)
+			assertEqualsI(expected, GameRules.IsBroadcastHour(h), "broadcast hour " + h)
+		Next
+	End Method
+
+	Method TestClassicWorkdayHours() { test }
+		SetClassic()
+		For Local h:Int = 0 To 23
+			Local expected:Int = (h >= 17 Or h = 0)
+			assertEqualsI(expected, GameRules.IsWorkdayHour(h), "workday hour " + h)
+		Next
+	End Method
+
+	Method TestEveningHours() { test }
+		SetClassic()
+		Local hours:Int[] = GameRules.GetEveningHours()
+		Local expected:Int[] = [18, 19, 20, 21, 22, 23, 0]
+		assertEqualsI(expected.Length, hours.Length)
+		For Local i:Int = 0 Until expected.Length
+			assertEqualsI(expected[i], hours[i])
+			assertEqualsI(expected[i], GameRules.GetEveningHourAt(i))
+		Next
+		assertEqualsI(7, GameRules.GetEveningHourCount())
+		assertEqualsI(-1, GameRules.GetEveningHourAt(7))
+		assertEqualsI(-1, GameRules.GetEveningHourAt(-1))
+	End Method
+
+	Method TestEveningMapping() { test }
+		SetClassic()
+		assertEqualsI(4, GameRules.GetEveningDay(5, 0))
+		assertEqualsI(5, GameRules.GetEveningDay(5, 18))
+		assertEqualsI(5, GameRules.GetEveningDay(5, 17))
+
+		Local day:Int, hour:Int
+		GameRules.GetPlanDayAndHour(4, 6, day, hour)
+		assertEqualsI(5, day)
+		assertEqualsI(0, hour)
+		GameRules.GetPlanDayAndHour(4, 0, day, hour)
+		assertEqualsI(4, day)
+		assertEqualsI(18, hour)
+
+		'Lua friendly variants
+		assertEqualsI(5, GameRules.GetPlanDay(4, 6))
+		assertEqualsI(0, GameRules.GetPlanHour(4, 6))
+		assertEqualsI(4, GameRules.GetPlanDay(4, 0))
+		assertEqualsI(18, GameRules.GetPlanHour(4, 0))
+	End Method
+
+	Method TestPlanRoundTrip() { test }
+		SetClassic()
+		For Local i:Int = 0 Until GameRules.GetEveningHourCount()
+			Local day:Int, hour:Int
+			GameRules.GetPlanDayAndHour(4, i, day, hour)
+			assertEqualsI(4, GameRules.GetEveningDay(day, hour))
+		Next
+	End Method
+
+	Method TestPlan24h() { test }
+		assertEqualsI(4, GameRules.GetPlanDay(4, 0))
+		assertEqualsI(0, GameRules.GetPlanHour(4, 0))
+		assertEqualsI(4, GameRules.GetPlanDay(4, 23))
+		assertEqualsI(23, GameRules.GetPlanHour(4, 23))
+	End Method
+
+	Method TestOldSaveDefaults() { test }
+		'a savegame without the new fields leaves them untouched after
+		'Reset() (loader only overwrites fields found in the save)
+		SetClassic()
+		GameRules.workdayStartHour = 3
+		GameRules.Reset()
+		assertFalse(GameRules.IsClassicMode())
+		assertEqualsI(17, GameRules.workdayStartHour)
+		assertEqualsI(18, GameRules.broadcastStartHour)
+		assertEqualsI(1, GameRules.broadcastEndHour)
+
+		Local fresh:TGameRules = New TGameRules
+		assertFalse(fresh.IsClassicMode())
+		assertTrue(fresh.IsBroadcastHour(12))
+	End Method
+
+	Method TestDevKey() { test }
+		Local data:TData = New TData
+		data.AddInt("DEV_BROADCAST_MODE", 1)
+		GameRules.AssignFromData(data)
+		assertTrue(GameRules.IsClassicMode())
+	End Method
+End Type

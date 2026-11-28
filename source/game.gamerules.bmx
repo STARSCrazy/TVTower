@@ -3,6 +3,9 @@ Import "Dig/base.util.data.bmx"
 
 'specific variables shared across the whole game
 Type TGameRules {_exposeToLua}
+	Const BROADCASTMODE_24H:Int = 0
+	Const BROADCASTMODE_CLASSIC:Int = 1
+
 	'should a game start with a credit already given
 	Field startGameWithCredit:Int = True
 	'should licence attributes from the database be randomized
@@ -98,6 +101,18 @@ Type TGameRules {_exposeToLua}
 	Field antennaStationsRequireBroadcastPermissionUntilRadius:Int = 35
 
 
+	'=== BROADCAST MODE ===
+	'24h: programme is broadcasted around the clock
+	'classic: only inside the evening window (like MadTV 1991)
+	Field broadcastMode:Int = 0
+	'hour the (classic) workday starts (planning etc. possible from now on)
+	Field workdayStartHour:Int = 17
+	'first hour broadcasted in classic mode
+	Field broadcastStartHour:Int = 18
+	'first hour NOT broadcasted anymore (exclusive, wraps over midnight)
+	Field broadcastEndHour:Int = 1
+
+
 	'=== DEV.xml ===
 	Field devMode:Int = False
 	Field devConfig:TData = new TData
@@ -121,6 +136,105 @@ Type TGameRules {_exposeToLua}
 		adContractsPerPlayerMax = 12
 		adContractRandomize = 0
 		castOnlyFictional = False
+
+		broadcastMode = BROADCASTMODE_24H
+		workdayStartHour = 17
+		broadcastStartHour = 18
+		broadcastEndHour = 1
+	End Method
+
+
+	Method IsClassicMode:Int()
+		Return broadcastMode = BROADCASTMODE_CLASSIC
+	End Method
+
+
+	'is hour inside [startHour, endHour) - wrapping over midnight
+	Function IsHourInWindow:Int(hour:Int, startHour:Int, endHour:Int)
+		If startHour <= endHour
+			Return hour >= startHour And hour < endHour
+		Else
+			Return hour >= startHour Or hour < endHour
+		EndIf
+	End Function
+
+
+	Method IsBroadcastHour:Int(hour:Int)
+		If Not IsClassicMode() Then Return True
+		Return IsHourInWindow(hour, broadcastStartHour, broadcastEndHour)
+	End Method
+
+
+	Method IsWorkdayHour:Int(hour:Int)
+		If Not IsClassicMode() Then Return True
+		Return IsHourInWindow(hour, workdayStartHour, broadcastEndHour)
+	End Method
+
+
+	'hours of one "evening" in broadcast order
+	'classic: [18,19,20,21,22,23,0] - 24h: [0..23]
+	Method GetEveningHours:Int[]()
+		Local result:Int[]
+		If Not IsClassicMode()
+			result = New Int[24]
+			For Local h:Int = 0 Until 24
+				result[h] = h
+			Next
+			Return result
+		EndIf
+
+		Local count:Int = (broadcastEndHour - broadcastStartHour + 24) Mod 24
+		result = New Int[count]
+		For Local i:Int = 0 Until count
+			result[i] = (broadcastStartHour + i) Mod 24
+		Next
+		Return result
+	End Method
+
+
+	'Lua friendly variants (no arrays / Var parameters needed)
+	Method GetEveningHourCount:Int()
+		Return GetEveningHours().Length
+	End Method
+
+
+	Method GetEveningHourAt:Int(index:Int)
+		Local hours:Int[] = GetEveningHours()
+		If index < 0 Or index >= hours.Length Then Return -1
+		Return hours[index]
+	End Method
+
+
+	'the "evening day" a given day/hour belongs to
+	'classic: hours after midnight belong to the evening of the day before
+	Method GetEveningDay:Int(day:Int, hour:Int)
+		If IsClassicMode() And hour < broadcastEndHour Then Return day - 1
+		Return day
+	End Method
+
+
+	'reverse of GetEveningDay: real day and hour of the evening hour
+	'with the given index (index in GetEveningHours())
+	Method GetPlanDayAndHour(eveningDay:Int, eveningIndex:Int, day:Int Var, hour:Int Var)
+		Local hours:Int[] = GetEveningHours()
+		eveningIndex = Max(0, Min(hours.Length - 1, eveningIndex))
+		hour = hours[eveningIndex]
+		day = eveningDay
+		If IsClassicMode() And hour < broadcastEndHour Then day = eveningDay + 1
+	End Method
+
+
+	Method GetPlanDay:Int(eveningDay:Int, eveningIndex:Int)
+		Local d:Int, h:Int
+		GetPlanDayAndHour(eveningDay, eveningIndex, d, h)
+		Return d
+	End Method
+
+
+	Method GetPlanHour:Int(eveningDay:Int, eveningIndex:Int)
+		Local d:Int, h:Int
+		GetPlanDayAndHour(eveningDay, eveningIndex, d, h)
+		Return h
 	End Method
 
 
@@ -128,6 +242,7 @@ Type TGameRules {_exposeToLua}
 		if not data then return False
 
 		devMode = data.GetBool("DEV_KEYS", FALSE)
+		broadcastMode = data.GetInt("DEV_BROADCAST_MODE", broadcastMode)
 		dailyBossVisit = data.GetInt("DEV_DAILY_BOSS_VISIT", dailyBossVisit)
 
 		adContractInstancesMax = data.GetInt("DEV_ADCONTRACT_INSTANCES_MAX", adContractInstancesMax)
