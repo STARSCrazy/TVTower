@@ -398,3 +398,55 @@ Commits fb4ce4bb, 73776f6c; `evaluate.py --per-metric` in 5b1aba92.
 Der Betty-Rückstand hängt nicht an der Kaufentscheidung, denn das Lizenzgewicht wirkt nicht. Wahrscheinlich liegt die Ursache im gesendeten Programm-Mix (Task 5, ProgrammeValue ohne Betty-Term) oder in den Nachrichten.
 
 Nächster Schritt: Betty-Punkte pro gesendetem Programm mitschreiben, task5 gegen t6.
+
+
+## Task 6, Korrekturrunde 3
+
+Commit c99f8a7a.
+
+**Diagnose**
+
+Logging-Kopien außerhalb des Repos, 8 Spiele × 14 Tage. Pro Stunde mitgeschrieben: Betty-Liebe, ihre Änderung und das gesendete Programm.
+
+| Tag 14 | t6 | task5 |
+|---|---|---|
+| Betty-Liebe | 308 | 549 |
+| Erotikfilme im Bestand | 2,8 | 0 |
+| Trash im Bestand | 0,9 | 0 |
+
+- t6 sendete die Erotikfilme um 22–23 Uhr und nachts. Das kostete −181, Trash weitere −52.
+- Bei Kultur, Nachrichten, Preisen und Geschenken gab es keinen Unterschied.
+- Ursache: Der alte Kaufcode hatte Erotik und Trash praktisch verboten. Task 6 hat das Verbot durch ein Gewicht ersetzt, das zu schwach war. Die Sendeplanung kannte Betty gar nicht.
+
+**Fix**
+
+- **Betty-Term in ProgrammeValue:** Geld × 0,1 × Betty-Gewicht des Profils (gegen das Geld-Gewicht, je Phase) × Stundenfaktor der Engine × Betty-Punkte.
+  - Begrenzt auf −0,7 … +0,5. Ein Gewicht, kein Verbot.
+  - Er wirkt auf Sendeplanung und Kauf.
+  - Das alte Lizenzgewicht ist entfernt.
+  - Screens mit Faktor 0,02 / 0,06 / 0,1: Betty-Liebe t6 zu task5 311 zu 574, 408 zu 530, 631 zu 646.
+- **Notfall-Reserve:** Unter 36 Programmblöcken im Bestand schrumpft die Kaufreserve anteilig bis auf 0.
+  - Jeder Kauf zählt sofort zum Bestand, die Reserve wächst also wieder.
+  - Nie auf Kredit.
+
+**Tests**
+
+- RED: 3 fehlgeschlagen.
+- GREEN: 41 Tests, 0 fehlgeschlagen. BlitzMax: 110 Tests, davon 11 alte Fehler.
+
+**Serien** (alle Läufe gültig, keine Abstürze)
+
+| Vergleich | Tag 7 | Tag 14 | Tag 28 |
+|---|---|---|---|
+| gegen Referenz | – | −0,201, nicht signifikant | −0,147, nicht signifikant |
+| hart gegen normal | −0,482, signifikant (wie in Runde 2) | −0,017, nicht signifikant | – |
+| gegen task5 | – | +0,338 | +0,487, signifikant |
+
+- Der Betty-Rückstand gegen task5 ist weg: +25 an Tag 14, +1 an Tag 28.
+
+**Offen**
+
+- **aiTickMs an Tag 28:** +31 % gegen task5, Ziel waren +20 %. Verfehlt.
+  - Die Sendeplanung kostet laut Profil gleich viel wie bei task5.
+  - Die Mehrkosten liegen in Bewertung, Kauf-Env und Verkaufsprüfung. Sie wachsen mit dem Bestand: 108 Lizenzen gegen 75.
+- **Hart an Tag 7:** weiterhin signifikant hinter normal.
