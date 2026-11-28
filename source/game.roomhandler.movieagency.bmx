@@ -1013,15 +1013,17 @@ Type RoomHandler_MovieAgency Extends TRoomHandler
 		Local added:Int = 0
 		Local allowedErotic:Int = maxEroticCount
 		For Local p:TProgrammeLicence = EachIn list
+			'IsAvailable() includes more than those flags and is potentially suppressed in filter
+			If p.HasBroadCastFlag(TVTBroadcastMaterialSourceFlag.NOT_AVAILABLE) Then Continue
+			If p.data.HasBroadCastFlag(TVTBroadcastMaterialSourceFlag.NOT_AVAILABLE) Then Continue
+
 			'classic mode: skip offers which cannot be broadcast in the window
+			'(SkipNightProgrammeOffer() draws a random number in classic
+			'mode only - 24h random sequence stays untouched)
 			If Not p.IsBroadcastableInWindow() Then Continue
 			If SkipNightProgrammeOffer(p) Then Continue
-			'IsAvailable() includes more than those flags and is potentially suppressed in filter
-			If p.HasBroadCastFlag(TVTBroadcastMaterialSourceFlag.NOT_AVAILABLE)
-				Continue
-			ElseIf p.data.HasBroadCastFlag(TVTBroadcastMaterialSourceFlag.NOT_AVAILABLE)
-				Continue
-			ElseIf Not includeFilters
+
+			If Not includeFilters
 				If Not p.IsTradeable() Then Continue
 				If Not p.IsReleased() Then Continue
 			Else
