@@ -37,6 +37,7 @@ dofile(CURRENT_WORKING_DIR .. "/../CommonAI/AIEngine.lua")
 
 local scriptPath = CURRENT_WORKING_DIR .. "/"
 dofile(scriptPath .. "CommonObjects.lua")
+dofile(scriptPath .. "AIProfile.lua")
 dofile(scriptPath .. "BudgetManager.lua")
 dofile(scriptPath .. "Strategy.lua")
 dofile(scriptPath .. "TaskMovieDistributor.lua")
@@ -130,29 +131,25 @@ function DefaultAIPlayer:initParameters()
 	self.money = TVT:GetMoney()
 	self.image = TVT:GetImage(TVT.ME)
 
-	if (self.Ventruesome == nil or self.Ventruesome <= 0) then
-		--Waghalsigkeit 3-8
-		self.Ventruesome = math.random(3,8)
-	end
-	if (self.NewsPriority == nil or self.NewsPriority <= 0) then
-		--Interesse an News/Geldausgabe fuer News
-		self.NewsPriority = math.random(4,8)
-	end
-	if (self.ExpansionPriority == nil or self.ExpansionPriority <= 0) then
-		self.ExpansionPriority = math.random(3,8)
-	end
-	if (self.BrainSpeed == nil or self.BrainSpeed <= 0) then
-		--Handlungsgeschwindigkeit
-		self.BrainSpeed = math.random(4,6)
-	end
-	--eagerness to start the next task
-	--randomizing this value only once is an extreme handicap for players with high values 
-	if (self.startTaskAtPriority == nil or self.startTaskAtPriority <= 0) then
-		self.startTaskAtPriority = 19 --math.random(17,25)
-	end
+	self:initProfile()
+	self.phase = AIProfile.AdvancePhase(self.phase, self.gameDay, self.money, self.coverage)
 
 	--for checking that the same parameters are still used after loading a saved game
-	self:LogDebug("initializing venturesome ".. self.Ventruesome.. " news ".. self.NewsPriority .." expansion ".. self.ExpansionPriority .." speed " .. self.BrainSpeed.." taskPrio "..self.startTaskAtPriority)
+	self:LogInfo("AI profile: " .. AIProfile.Describe(self) .. " | phase=" .. self.phase)
+end
+
+
+-- Skill (from the AI skill level) and Personality (from the play styles);
+-- created for a new game, a restarted AI or an old savegame without them.
+-- The legacy fields (Ventruesome, NewsPriority, ExpansionPriority,
+-- BrainSpeed, startTaskAtPriority) stay as mirrors of the profile.
+function DefaultAIPlayer:initProfile()
+	if self.Skill == nil or self.Personality == nil then
+		local mainStyle = AIProfile.GetMainStyle(TVT.ME, TVT.GetGameID())
+		AIProfile.MigrateLegacy(self, TVT.GetAISkill(), mainStyle, math.random)
+	else
+		AIProfile.SyncLegacy(self)
+	end
 end
 
 function DefaultAIPlayer:initializePlayer()
@@ -350,6 +347,8 @@ end
 
 
 function DefaultAIPlayer:PlanNewDay()
+	self.Strategy:UpdatePhase(self)
+
 	--Strategie vorher anpassen / Aufgabenparameter anpassen
 	for k,v in pairs(self.TaskList) do
 		v:AdjustmentsForNextDay()
@@ -1076,7 +1075,7 @@ function OnTick(realTimeGone, gameTimeGone, systemTicks, totalTicks)
 		-- 1 Task processing is done already in "Tick()"
 		-- with higher brain speed there is a higher chance
 		-- for doing another tick
-		if math.random(1,10) <= getAIPlayer().BrainSpeed then
+		if math.random(1,10) <= getAIPlayer().Skill.brainSpeed then
 			getAIPlayer():TickProcessTask()
 		end
 	end

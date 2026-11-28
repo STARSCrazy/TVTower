@@ -243,7 +243,9 @@ function AIPlayer:TickProcessTask()
 			-- wait until the NEXT task has a certain priority (idle a bit)
 			local tasksPrioOrdered = SortTasksByPrio(self.TaskList)
 			local nextTask = tasksPrioOrdered[1] -- 0 = current, 1 = next
-			if nextTask ~= nil and nextTask.CurrentPriority >= self.startTaskAtPriority then
+			local startTaskAtPriority = self.startTaskAtPriority
+			if self.Skill ~= nil then startTaskAtPriority = self.Skill.startTaskAtPriority end
+			if nextTask ~= nil and nextTask.CurrentPriority >= startTaskAtPriority then
 				self:BeginNewTask()
 			end
 		else
@@ -589,12 +591,22 @@ function AITask:getMinutesSinceLastDone()
 end
 
 
+-- random factor for task priorities: 1 +- skill.priorityNoise
+-- (without a skill today's 0.75..1.25), in steps of 0.01
+function GetPriorityNoiseFactor(skill)
+	local noise = 0.25
+	if skill ~= nil and skill.priorityNoise ~= nil then noise = skill.priorityNoise end
+	local percent = math.floor(noise * 100 + 0.5)
+	return math.random(100 - percent, 100 + percent) / 100
+end
+
+
 function AITask:RecalcPriority()
 	if (self.LastDone == 0) then self.LastDone = getPlayer().minutesGone end
 	if (self.LastDoneWorldTicks == 0) then self.LastDoneWorldTicks = self:getWorldTicks() end
 
 	local player = _G["globalPlayer"]
-	local Ran1 = math.random(75, 125) / 100
+	local Ran1 = GetPriorityNoiseFactor(player.Skill)
 	local TimeDiff = math.round(getPlayer().minutesGone - self.LastDone)
 	local TicksDiff = math.round(self:getWorldTicks() - self.LastDoneWorldTicks)
 	local requisitionPriority = player:GetRequisitionPriority(self.Id)

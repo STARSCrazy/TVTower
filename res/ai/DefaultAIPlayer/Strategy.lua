@@ -25,6 +25,26 @@ function AIStrategy:Finalize(playerAI)
 end
 
 
+-- game phase "early" | "mid" | "late" (see AIProfile.GetPhase), moved
+-- forward by day and state at the start of each (work)day
+function AIStrategy:UpdatePhase(playerAI)
+	local day = TVT:GetDaysRun() + 1
+	local phase = AIProfile.AdvancePhase(playerAI.phase, day, playerAI.money, playerAI.coverage)
+	if phase ~= playerAI.phase then
+		playerAI:LogInfo("AI phase: " .. tostring(playerAI.phase) .. " -> " .. phase .. " (day " .. day .. ")")
+		playerAI.phase = phase
+	end
+	return phase
+end
+
+
+-- weight of a goal ("money", "reach", "programme", "betty", "image",
+-- "production") in the current phase for this player's personality
+function AIStrategy:GetPhaseWeight(playerAI, key)
+	return AIProfile.PhaseWeight(playerAI.Personality, playerAI.phase or "early", key)
+end
+
+
 function AIStrategy:GetInfomercialWeight()
 	-- this could be game-day / progress specific
 	return self.infomercialWeight
