@@ -343,6 +343,9 @@ endrem
 			'initialize variables too
 			TLogger.Log("Game.PrepareStart()", "GameRules initialization + override with DEV values.", LOG_DEBUG)
 			GameRules.AssignFromData( GameRules.devConfigBackup )
+			'missions are balanced for the 24h day - a DEV_BROADCAST_MODE
+			'override must not switch them to the classic mode
+			If mission Then GameRules.broadcastMode = TGameRules.BROADCASTMODE_24H
 		Else
 			'Do nothing; value assignment has been done on loading (TGameState#RestoreGameData)
 			'TLogger.Log("Game.PrepareStart()", "resetting GameRules values.", LOG_DEBUG)
