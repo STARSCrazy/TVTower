@@ -12,6 +12,7 @@ Import brl.Threads
 Import Archive.ZSTD
 Import Archive.gzip
 Import Archive.RAW
+Import "game.crashreport.bmx"
 
 'Import "Dig/external/persistence.mod/persistence_json.bmx"
 Import "Dig/base.util.registry.spriteloader.bmx"
@@ -7907,6 +7908,13 @@ endrem
 
 	EventManager.Init()
 
+	'crash reports (minidump + text) into logfiles/, see game.crashreport.c
+	TVTCrash_Install(AppDir + "/logfiles")
+	'hang watchdog only on request (long loads would trigger it): the AI
+	'benchmark starts it itself, by hand: env TVT_HANG_WATCHDOG=<seconds>
+	If Int(getenv_("TVT_HANG_WATCHDOG")) > 0 Then TVTCrash_StartWatchdog(Int(getenv_("TVT_HANG_WATCHDOG")))
+	Local crashContextTime:Long
+
 	TProfiler.Enter("StartTVTower: Create App")
 	App = TApp.Create(60, -1, True) 'create with screen refreshrate and vsync
 	'App = TApp.Create(30, -1, False) 'create with refreshrate of 40
@@ -8017,6 +8025,13 @@ TProfiler.Enter("GameLoop")
 		App.ProcessRunningInBackground()
 
 		GetDeltaTimer().Loop()
+
+		'heartbeat for the hang watchdog, game time for crash reports
+		TVTCrash_MainBeat()
+		If Time.MilliSecsLong() - crashContextTime > 1000
+			crashContextTime = Time.MilliSecsLong()
+			If GetGame() And GetGame().gamestate = TGame.STATE_RUNNING Then TVTCrash_SetContext(GetWorldTime().GetFormattedGameDate())
+		EndIf
 
 		'AI benchmark harness (env TVT_AI_BENCH, off in normal games)
 		If TAIBench.IsEnabled() Then TAIBench.Update()

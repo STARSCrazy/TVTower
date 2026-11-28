@@ -2,6 +2,7 @@ SuperStrict
 Import Brl.Threads
 Import "Dig/base.util.time.bmx"
 Import "Dig/base.util.luaengine.bmx"
+Import "game.crashreport.bmx"
 
 Const THREADED_AI_DISABLED:int = False
 
@@ -83,6 +84,10 @@ endrem
 	Method HandleAIEvent(event:TAIEvent)
 		currentEventID = event.id
 		currentEventStart = Millisecs()
+		'crash/hang reports: which AI runs which event (and its Lua state)
+		Local luaState:Byte Ptr
+		If _luaEngine Then luaState = _luaEngine._luaState
+		TVTCrash_AIEnter(playerID, event.id, luaState)
 
 		Select event.id
 			case TAIEvent.OnMinute
@@ -166,6 +171,7 @@ endrem
 		eventTimeTotal :+ lastEventTime
 		eventsHandled :+ 1
 		currentEventID = 0 'indicator that we are done
+		TVTCrash_AILeave(playerID)
 	End Method
 
 

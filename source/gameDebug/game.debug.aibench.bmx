@@ -36,6 +36,15 @@
 '   freshAI        optional: 1 = loaded savegames start fresh AIs (default 1)
 '   startYear      optional: start year of new games (default 1985)
 '   maxRealMinutes optional: quit after this many real minutes (default 0 = off)
+'   watchdogSeconds optional: hang watchdog - main loop without heartbeat or
+'                  one AI event running longer than this writes
+'                  logfiles/hang-*.dmp/.txt and exits with code 0x48414E47
+'                  (default 60, 0 = off)
+'   hourlyCsv      optional: CSV with one row per player and game hour
+'                  (programme/ad on air, audience, contracts so far)
+'   debugCrash     tests only: crash (access violation) at 02:00 of this day
+'   debugHang      tests only: "main:<day>" or "ai:<day>" - hang the main
+'                  loop or the next AI event at 02:00 of this day
 '
 'Rows are written at 02:00 of each day for the game day that just ended
 '(after the classic mode deadline and the midnight accounting).
@@ -70,6 +79,7 @@ Type TAIBench
 	Field outCsv:String
 	Field logURI:String
 	Field maxRealMinutes:Int = 0
+	Field hourlyCsv:String
 
 	'per player (index 0-3), seat values after rotation
 	Field scripts:String[4]
@@ -108,6 +118,8 @@ Type TAIBench
 			If uri
 				_instance = New TAIBench
 				_enabled = _instance.LoadConfig(uri)
+				'unattended: a crash ends the game without the Windows error dialog
+				If _enabled Then TVTCrash_SetQuiet(1)
 			EndIf
 		EndIf
 		Return _enabled
@@ -142,6 +154,7 @@ Type TAIBench
 		renderFps = config.GetInt("renderFps", 0)
 		ups = config.GetInt("ups", Max(60, speed * 60 / 1000))
 		maxRealMinutes = config.GetInt("maxRealMinutes", 0)
+		hourlyCsv = config.GetString("hourlyCsv", "")
 		outCsv = config.GetString("outCsv", "logfiles/aibench.csv")
 		logURI = outCsv + ".log"
 		saveDir = config.GetString("saveDir", "D:/AIPC/tvtower-ai-saves")
@@ -248,6 +261,10 @@ Type TAIBench
 				'let a pending save finish first
 				If TSaveGame.toSaveNow And stateLoops < 20000 Then Return
 				Log("quit after " + ((Time.MilliSecsLong() - startRealTime) / 1000) + " s")
+				'stop the AI threads first: exiting with running AI threads can crash
+				For Local playerID:Int = 1 To 4
+					If GetPlayer(playerID) Then GetPlayer(playerID).StopAI()
+				Next
 				TApp.ExitApp = True
 		End Select
 	End Method
@@ -351,6 +368,9 @@ Type TAIBench
 		_eventListeners :+ [ EventManager.registerListenerMethod(GameEventKeys.AdContract_OnFinish, Self, "OnAdContract") ]
 		_eventListeners :+ [ EventManager.registerListenerMethod(GameEventKeys.AdContract_OnFail, Self, "OnAdContract") ]
 
+		Local watchdogSeconds:Int = config.GetInt("watchdogSeconds", 60)
+		If watchdogSeconds > 0 Then TVTCrash_StartWatchdog(watchdogSeconds)
+
 		lastRowDay = GetWorldTime().GetDaysRun()
 		startDay = GetWorldTime().GetDay()
 		startHour = GetWorldTime().GetDayHour()
@@ -376,6 +396,8 @@ Type TAIBench
 
 	Method OnMinute:Int(triggerEvent:TEventBase)
 		dayMinutes :+ 1
+		'exact game time for crash/hang reports (main.bmx updates only once per real second)
+		TVTCrash_SetContext(GetWorldTime().GetFormattedGameDate())
 	End Method
 
 
@@ -407,6 +429,7 @@ Type TAIBench
 	Method OnHour:Int(triggerEvent:TEventBase)
 		If state <> STATE_RUNNING Then Return False
 		Local eventTime:Long = triggerEvent.GetData().GetLong("time", -1)
+		If hourlyCsv Then WriteHourlyRows(eventTime)
 		If GetWorldTime().GetDayHour(eventTime) <> ROW_HOUR Then Return False
 
 		Local day:Int = GetWorldTime().GetDaysRun(eventTime)
@@ -436,7 +459,52 @@ Type TAIBench
 		Next
 
 		If day >= days Then SetState(STATE_QUIT)
+		DebugFailures(day)
 		Return True
+	End Method
+
+
+	'tests of the crash reports / hang watchdog (bench xml debugCrash, debugHang)
+	Method DebugFailures(day:Int)
+		If config.GetInt("debugCrash", 0) = day
+			Log("debugCrash: crashing now")
+			TVTCrash_Debug(1)
+		EndIf
+		Local hang:String[] = config.GetString("debugHang", "").Split(":")
+		If hang.length = 2 And Int(hang[1]) = day
+			Log("debugHang: hanging " + hang[0])
+			If hang[0] = "ai" Then TVTCrash_Debug(3) Else TVTCrash_Debug(2)
+		EndIf
+	End Method
+
+
+	'one row per player for the hour that just ended
+	Method WriteHourlyRows(eventTime:Long)
+		Local hourTime:Long = eventTime - TWorldTime.HOURLENGTH
+		Local hour:Int = GetWorldTime().GetDayHour(hourTime)
+		Local stat:TDailyBroadcastStatistic = GetDailyBroadcastStatistic(GetWorldTime().GetDay(hourTime))
+		Local isNew:Int = FileType(hourlyCsv) <> FILETYPE_FILE
+		If isNew Then TFileHelper.EnsureWriteableDirectoryExists(ExtractDir(hourlyCsv))
+		Local stream:TStream
+		If isNew Then stream = WriteStream(hourlyCsv) Else stream = AppendStream(hourlyCsv)
+		If Not stream Then Return
+		If isNew Then stream.WriteLine("run,day,hour,player,programme,ad,audience,contractsDone,contractsFailed,aiTicks")
+		For Local i:Int = 0 Until 4
+			Local programme:Int = 0
+			Local ad:Int = 0
+			Local audience:Long = 0
+			If stat
+				Local result:TAudienceResultBase = stat.GetAudienceResult(i+1, hour, False)
+				If result And result.broadcastMaterial And Not result.broadcastOutage Then programme = 1
+				If result And result.audience Then audience = result.audience.GetTotalSum()
+				Local adResult:TAudienceResultBase = stat.GetAdAudienceResult(i+1, hour, False)
+				If adResult And adResult.broadcastMaterial And Not adResult.broadcastOutage Then ad = 1
+			EndIf
+			Local ticks:Long = 0
+			If GetPlayer(i+1).playerAI Then ticks = GetPlayer(i+1).playerAI.ticks
+			stream.WriteLine(run + "," + GetWorldTime().GetDaysRun(hourTime) + "," + hour + "," + (i+1) + "," + programme + "," + ad + "," + audience + "," + contractsDone[i] + "," + contractsFailed[i] + "," + ticks)
+		Next
+		stream.Close()
 	End Method
 
 

@@ -8,8 +8,9 @@ statistisch zu vergleichen. Im normalen Spiel ist es aus.
 | Datei | Zweck |
 |---|---|
 | `source/gameDebug/game.debug.aibench.bmx` | Harness im Spiel (per `Include` in `main.bmx`, aktiv nur mit Env `TVT_AI_BENCH`) |
-| `tools/aibench/run_series.ps1` | startet n Partien nacheinander, rotiert Sitzplätze |
-| `tools/aibench/evaluate.py` | z-Scores, Score, Mittelwert ± 95-%-KI je Gruppe |
+| `tools/aibench/run_series.ps1` | startet n Partien, bis zu `-Parallel` gleichzeitig, rotiert Sitzplätze, trennt ungültige Läufe aus |
+| `tools/aibench/evaluate.py` | z-Scores, Score, Mittelwert ± 95-%-KI je Gruppe, lässt ungültige Läufe weg |
+| `source/game.crashreport.c/.bmx` | Absturzberichte (immer an) und Hänge-Wächter (nur Bench), siehe unten |
 | `tools/aibench/configs/*.xml` | Bench-Konfigurationen (smoke, speed, ref-vs-ref, current-vs-ref, classic, phases, from-save) |
 
 ## Ablauf einer Partie
@@ -53,7 +54,12 @@ abgearbeitet haben – so hinkt keine KI bei hohem Tempo hinterher),
 `quietLog` (1), `saveAtDays` (z. B. `1,10,25`), `saveDir`
 (`D:/AIPC/tvtower-ai-saves`), `saveName` (`phase`), `freshAI` (1: geladene
 Spielstände bekommen frisch gestartete KIs), `startYear` (1985),
-`maxRealMinutes` (0 = aus).
+`maxRealMinutes` (0 = aus), `watchdogSeconds` (60, 0 = aus; siehe
+Absturz- und Hängeberichte), `hourlyCsv` (CSV je Spieler und Spielstunde:
+Programm/Werbung gesendet, Publikum, Verträge bis dahin, KI-Ticks; setzt
+`run_series.ps1` je Lauf auf `csv/runNNN.hourly.csv`). Nur für Tests:
+`debugCrash` (Tag, an dem das Spiel um 02:00 abstürzt) und `debugHang`
+(`main:<Tag>` oder `ai:<Tag>`: Hauptschleife bzw. nächstes KI-Ereignis hängt).
 
 Sitzplätze: Spieler P spielt mit den Werten von Sitz `((P-1+rotate) mod 4)+1`.
 
@@ -85,6 +91,12 @@ CSV-Spalte `styles` (`-` bei der Referenz-KI).
 | `bankruptcies` | Bankrotte bis zu diesem Tag |
 | `minutes, aiTicks, aiMaxQueue` | Spielminuten des Tages, davon von der KI verarbeitete Ticks, größte Ereignis-Warteschlange (Kontrolle fürs Tempo) |
 
+KI-Rechenzeit: Spätere Aufgaben vergleichen `aiTickMs` aus dieser CSV
+(gemessen in der Engine, `TAIBase.eventTimeTotal` / Ticks), und zwar nur
+zwischen Serien mit gleichem `speed` und gleicher Parallelität – der Wert hängt
+von beidem ab. Das Lua-interne `TicksTotalTime` der Jobs (`TaskSchedule.lua`)
+ist nur eine Debug-Ausgabe, wird nicht exportiert und nicht verglichen.
+
 ## Serie starten
 
 ```powershell
@@ -108,7 +120,17 @@ python tools/aibench/evaluate.py D:/AIPC/tvtower-aibench/ref-vs-ref/ref-vs-ref.c
   20 × 28 nur an Meilensteinen.
 - Ausgaben je Serie: `configs/runNNN.xml`, `csv/runNNN.csv(.log)`,
   `logs/runNNN-errors.txt` (Kopie von `logfiles/log.app.error.txt` der Instanz),
-  `runs.csv` (Echtzeit, Exit-Code, Fehlerzeilen ohne Kopfzeilen, Timeout).
+  `dumps/runNNN-crash-…/hang-….dmp/.txt` (Berichte der Instanz, verschoben),
+  `runs.csv` (Echtzeit, Exit-Code, Fehlerzeilen ohne Kopfzeilen, Timeout,
+  letzter CSV-Tag, `valid`, Grund).
+- **Ungültige Läufe:** gültig ist ein Lauf nur mit Exit-Code 0, ohne Timeout und
+  wenn seine CSV den Zieltag (`days`) erreicht. Absturz (`crash (exit 0x…)`,
+  z. B. 0xC0000005), Hänger (`hang`: Exit-Code 0x48414E47 vom Hänge-Wächter,
+  oder `timeout`) und unvollständige Läufe kommen **nicht** in die Serien-CSV,
+  auch nicht mit den Tagen vor dem Absturz (ein Absturz kann vom Zustand der
+  KI kommen, dann sind auch ihre frühen Tage nicht vertrauenswürdig). Ihre
+  Zeilen landen in `<serie>.invalid.csv`. Am Ende zeigt das Skript Absturz-,
+  Hänger-, Timeout- und Unvollständig-Zähler und die Liste der Läufe.
 - Ergebnisse gehören nach `D:\AIPC\tvtower-aibench\` (nicht ins Repo).
 
 ## Auswertung
@@ -124,6 +146,10 @@ python tools/aibench/evaluate.py D:/AIPC/tvtower-aibench/ref-vs-ref/ref-vs-ref.c
 - Treffen genau zwei Gruppen in jeder Partie aufeinander, wird die gepaarte
   Differenz je Partie mit KI ausgegeben – das ist die Zahl für „A ist stärker als B".
   Für ungleich zusammengesetzte Spielwege `--group script` (oder `script,skill`) nutzen.
+- Ungültige Läufe lässt die Auswertung weg (gleiche Regel wie oben; sie liest
+  `runs.csv` neben der CSV, auch das ältere Format ohne `valid`: Exit-Code 0 und
+  kein Timeout) und nennt Anzahl und Grund. Zusätzlich fällt eine Partie an
+  einem Stichtag heraus, wenn ihr nicht alle 4 Spielerzeilen vorliegen.
 - `python tools/aibench/evaluate.py --selftest` prüft die Rechnung.
 
 ## Referenz-KI
@@ -148,6 +174,8 @@ harte Messlatte.
 
 `saveAtDays` speichert am Ende der genannten Tage (um 02:00; im klassischen
 Modus erst, sobald Speichern erlaubt ist) nach `saveDir/<saveName>-dayNNN.zst`.
+`run_series.ps1` hängt die Laufnummer an (`<saveName>-runNNN-dayNNN.zst`),
+damit parallele Läufe sich nicht überschreiben.
 Spätere Läufe starten davon mit `savegame` (bzw. `run_series.ps1 -Savegame`);
 `days` ist dann der absolute Spieltag. Mit `freshAI=1` (Standard) bekommen alle
 vier Plätze frisch gestartete KIs mit den Skripten der Bench-XML.
@@ -155,6 +183,32 @@ vier Plätze frisch gestartete KIs mit den Skripten der Bench-XML.
 Vorhandene Stände (Seed 5000, current gegen reference, 24h-Modus):
 `D:/AIPC/tvtower-ai-saves/phase-24h-day001.zst`, `-day010.zst`, `-day025.zst`.
 Beispiel: `configs/from-save.xml` lädt Tag 10 und spielt bis Tag 12.
+
+Achtung: Ein Spielstand enthält `GameRules.devConfig` – also auch die von der
+Bench gesetzten `playerAIScript<N>`, `aiStyles<N>` und `DEV_SYNC_AI_ON_TIME`.
+Lädt man ihn in einer normalen Partie, spielen die Plätze 2 und 4 mit der
+Referenz-KI aus `D:\AIPC\tvtower-ai-reference` weiter. Die Bench setzt diese
+Werte beim Laden aus ihrer eigenen XML neu.
+
+## Absturz- und Hängeberichte
+
+- **Absturz** (immer an, auch im normalen Spiel): ein Unhandled-Exception-Filter
+  schreibt `logfiles/crash-<Datum>-<Zeit>.dmp` (Minidump mit allen Threads) und
+  `crash-….txt` (Ausnahme-Code und -Adresse, Modul + Offset, Spielzeit, ob der
+  abstürzende Thread gerade Lua einer KI ausführt, Zustand der 4 KIs, die
+  letzten 50 Zeilen von `log.app.txt`). Danach verhält sich das Spiel wie vorher
+  (Windows-Fehlerdialog); in der Bench endet es sofort mit dem Ausnahme-Code.
+- **Hänge-Wächter** (nur Bench, `watchdogSeconds`, Standard 60): ein
+  Hintergrund-Thread prüft den Herzschlag der Hauptschleife und wie lange jede
+  KI in einem Ereignis steckt. Hängt eines länger, entstehen `hang-….dmp/.txt`
+  (was hängt, Spielzeit, KI-Zustände, bei einer KI in Lua-Code die Lua-Stelle
+  mit Datei, Zeile und Funktion) und das Spiel endet mit Exit-Code 0x48414E47.
+  Im normalen Spiel aus, weil lange Ladezeiten ihn auslösen würden. Von Hand
+  einschalten: Umgebungsvariable `TVT_HANG_WATCHDOG=<Sekunden>` vor dem Start
+  setzen (großzügig wählen, z. B. 300).
+- Auswerten: Die `.txt` reicht meist. Der Release-Build ist ohne Symbole
+  gelinkt; ein Dump zeigt daher nur Modul + Offset (`TVTower.exe+0x6C030`),
+  keine BlitzMax-Funktionsnamen.
 
 ## Tempo
 
