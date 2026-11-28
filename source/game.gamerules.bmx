@@ -225,10 +225,16 @@ Type TGameRules {_exposeToLua}
 	End Method
 
 
+	'does the broadcast window run over midnight (eg. 18-1)?
+	Method IsBroadcastWindowWrapping:Int()
+		Return broadcastStartHour > broadcastEndHour
+	End Method
+
+
 	'the "evening day" a given day/hour belongs to
 	'classic: hours after midnight belong to the evening of the day before
 	Method GetEveningDay:Int(day:Int, hour:Int)
-		If IsClassicMode() And hour < broadcastEndHour Then Return day - 1
+		If IsClassicMode() And IsBroadcastWindowWrapping() And hour < broadcastEndHour Then Return day - 1
 		Return day
 	End Method
 
@@ -237,10 +243,15 @@ Type TGameRules {_exposeToLua}
 	'with the given index (index in GetEveningHours())
 	Method GetPlanDayAndHour(eveningDay:Int, eveningIndex:Int, day:Int Var, hour:Int Var)
 		Local hours:Int[] = GetEveningHours()
+		day = eveningDay
+		'empty broadcast window (start = end): there is no evening hour
+		If hours.Length = 0
+			hour = -1
+			Return
+		EndIf
 		eveningIndex = Max(0, Min(hours.Length - 1, eveningIndex))
 		hour = hours[eveningIndex]
-		day = eveningDay
-		If IsClassicMode() And hour < broadcastEndHour Then day = eveningDay + 1
+		If IsClassicMode() And IsBroadcastWindowWrapping() And hour < broadcastEndHour Then day = eveningDay + 1
 	End Method
 
 

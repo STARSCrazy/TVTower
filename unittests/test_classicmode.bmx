@@ -82,6 +82,47 @@ Type ClassicModeRulesTest Extends TTest
 		Next
 	End Method
 
+	'a window not running over midnight keeps all hours on the same day
+	Method TestNonWrappingWindow() { test }
+		SetClassic()
+		GameRules.workdayStartHour = 9
+		GameRules.broadcastStartHour = 10
+		GameRules.broadcastEndHour = 16
+		assertEqualsI(6, GameRules.GetEveningHourCount(), "hour count")
+		assertEqualsI(5, GameRules.GetEveningDay(5, 0), "evening day at 0")
+		assertEqualsI(5, GameRules.GetEveningDay(5, 10), "evening day at 10")
+		assertEqualsI(5, GameRules.GetEveningDay(5, 15), "evening day at 15")
+
+		Local day:Int, hour:Int
+		GameRules.GetPlanDayAndHour(5, 0, day, hour)
+		assertEqualsI(5, day, "plan day of first hour")
+		assertEqualsI(10, hour, "plan hour of first hour")
+		GameRules.GetPlanDayAndHour(5, 5, day, hour)
+		assertEqualsI(5, day, "plan day of last hour")
+		assertEqualsI(15, hour, "plan hour of last hour")
+
+		For Local i:Int = 0 Until GameRules.GetEveningHourCount()
+			GameRules.GetPlanDayAndHour(5, i, day, hour)
+			assertEqualsI(5, GameRules.GetEveningDay(day, hour), "round trip " + i)
+		Next
+	End Method
+
+	'start = end: no evening hour exists, nothing may index the hours
+	Method TestEmptyWindow() { test }
+		SetClassic()
+		GameRules.broadcastStartHour = 18
+		GameRules.broadcastEndHour = 18
+		assertEqualsI(0, GameRules.GetEveningHours().Length, "no evening hours")
+		assertEqualsI(-1, GameRules.GetEveningHourAt(0), "hour at 0")
+
+		Local day:Int = 99, hour:Int = 99
+		GameRules.GetPlanDayAndHour(4, 0, day, hour)
+		assertEqualsI(4, day, "plan day")
+		assertEqualsI(-1, hour, "plan hour")
+		assertEqualsI(-1, GameRules.GetPlanHour(4, 3), "Lua plan hour")
+		assertEqualsI(4, GameRules.GetPlanDay(4, 3), "Lua plan day")
+	End Method
+
 	Method TestPlan24h() { test }
 		assertEqualsI(4, GameRules.GetPlanDay(4, 0))
 		assertEqualsI(0, GameRules.GetPlanHour(4, 0))
