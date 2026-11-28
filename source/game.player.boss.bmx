@@ -626,26 +626,47 @@ Type TPlayerBoss
 		Local hour:Int = GetWorldTime().GetDayHour(time)
 		Local day:Int = GetWorldTime().GetDay(time)
 
-		'=== RESET REGISTERED MALFUNCTIONS ===
-		'reset them at a given time?
-		If minute = 0 and hour = 3
-			registeredNewsMalfunctions = 0
-			registeredProgrammeMalfunctions = 0
-		EndIf
-
-		'=== CHECK IF BOSS WANTS TO SEE PLAYER ===
-		'await the player each day at 16:00 (except player is already there)
-		if GameRules.dailyBossVisit and not playerVisitsMe
-			If minute = 0 and hour = 16 and not awaitingPlayerVisit
-
-				'only await if malfunctions are registered
-				'TODO: change this with awards/other subjects the
-				'      boss wants to talk about
-				if registeredNewsMalfunctions or registeredProgrammeMalfunctions
-					awaitingPlayerVisit = True
-				endif
+		If GameRules.IsClassicMode()
+			'=== CLASSIC: DAILY TALK AT WORKDAY START ===
+			'the player comes to the boss first each workday - the
+			'boss always talks (malfunctions of the last evening,
+			'awards, small talk). The registered malfunctions are not
+			'reset at night, the talk itself clears them (else the
+			'night fast forward would erase them before the talk).
+			'Without a talk they are reset when the next evening's
+			'broadcasts begin, so each evening is counted on its own.
+			If minute = 0 and hour = GameRules.broadcastStartHour
+				registeredNewsMalfunctions = 0
+				registeredProgrammeMalfunctions = 0
 			EndIf
-		endif
+
+			if GameRules.dailyBossVisit and not playerVisitsMe
+				If minute = 0 and hour = GameRules.workdayStartHour and not awaitingPlayerVisit
+					awaitingPlayerVisit = True
+				EndIf
+			endif
+		Else
+			'=== RESET REGISTERED MALFUNCTIONS ===
+			'reset them at a given time?
+			If minute = 0 and hour = 3
+				registeredNewsMalfunctions = 0
+				registeredProgrammeMalfunctions = 0
+			EndIf
+
+			'=== CHECK IF BOSS WANTS TO SEE PLAYER ===
+			'await the player each day at 16:00 (except player is already there)
+			if GameRules.dailyBossVisit and not playerVisitsMe
+				If minute = 0 and hour = 16 and not awaitingPlayerVisit
+
+					'only await if malfunctions are registered
+					'TODO: change this with awards/other subjects the
+					'      boss wants to talk about
+					if registeredNewsMalfunctions or registeredProgrammeMalfunctions
+						awaitingPlayerVisit = True
+					endif
+				EndIf
+			endif
+		EndIf
 
 		'call the player if needed
 		If awaitingPlayerVisit and not awaitingPlayerCalled

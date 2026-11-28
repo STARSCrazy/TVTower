@@ -760,4 +760,176 @@ Type ClassicWorkdayTest Extends TTest
 		assertTrue(workday.IsSavingAllowed())
 		assertEqualsF(GameRules.worldTimeSpeedPresets[1], GetWorldTime().GetRawTimeFactor(), 0.0001, "speed untouched")
 	End Method
+
+	Method TestFigureCommandsLocked() { test }
+		SetClassic()
+		SetTime(5, 20, 0)
+		workday.Update()
+		assertFalse(workday.IsFigureCommandLocked(1), "working")
+
+		GoToLeaving()
+		assertTrue(workday.IsFigureCommandLocked(1), "leaving")
+		workday.OnAllFiguresLeft()
+		assertTrue(workday.IsFigureCommandLocked(1), "night")
+
+		SetTime(6, 17, 0)
+		workday.Update()
+		'no figure at its boss yet
+		assertTrue(workday.IsFigureCommandLocked(1), "arriving")
+
+		workday.OnArrivalComplete()
+		assertFalse(workday.IsFigureCommandLocked(1), "working again")
+	End Method
+
+	Method TestFigureCommandsNeverLockedIn24h() { test }
+		For Local hour:Int = 0 To 23
+			SetTime(6, hour, 0)
+			workday.Update()
+			assertFalse(workday.IsFigureCommandLocked(1), "hour " + hour)
+		Next
+	End Method
+
+	Method TestClassicGameStartArrives() { test }
+		SetClassic()
+		GetGame().SetGameSpeedPreset(2)
+		SetTime(0, 17, 0)
+		workday.BeginGameStart()
+		assertEqualsI(TClassicWorkday.STATE_ARRIVING, workday.GetState(), "game start: arriving")
+		assertEqualsF(0.0, GetWorldTime().GetTimeFactor(), 0.0001, "clock held")
+
+		workday.OnArrivalComplete()
+		assertEqualsI(TClassicWorkday.STATE_WORKING, workday.GetState())
+		assertEqualsF(GameRules.worldTimeSpeedPresets[2], GetWorldTime().GetRawTimeFactor(), 0.0001, "speed restored")
+		assertEqualsI(1, workdayBeginsCount, "workday begins event")
+	End Method
+
+	Method Test24hGameStartKeepsWorking() { test }
+		SetTime(0, 0, 0)
+		workday.BeginGameStart()
+		assertEqualsI(TClassicWorkday.STATE_WORKING, workday.GetState())
+		assertEqualsI(0, workdayBeginsCount, "no workday begins event")
+	End Method
+End Type
+
+
+
+'boss, betty and game start in classic mode
+Type ClassicModeDayTest Extends TTest
+	Field oldTimeGone:Long
+	Field oldTimeStart:Long
+
+	Method InitTest() { before }
+		GameRules.Reset()
+		TTestKit.SetGame()
+		oldTimeGone = GetWorldTime().GetTimeGone()
+		oldTimeStart = GetWorldTime().GetTimeStart()
+	End Method
+
+	Method ExitTest() { after }
+		GetWorldTime().SetTimeGone(oldTimeGone)
+		GetWorldTime().SetTimeStart(oldTimeStart)
+		GameRules.Reset()
+		TTestKit.RemoveGame()
+	End Method
+
+	Method SetClassic()
+		GameRules.broadcastMode = TGameRules.BROADCASTMODE_CLASSIC
+	End Method
+
+	Method GetTime:Long(day:Int, hour:Int, minute:Int)
+		Return GetWorldTime().GetTimeGoneForGameTime(0, day, hour, minute)
+	End Method
+
+	'boss which never calls its player (no events/toasts needed)
+	Method CreateBoss:TPlayerBoss(malfunctions:Int)
+		Local boss:TPlayerBoss = New TPlayerBoss
+		boss.awaitingPlayerCalled = True
+		boss.awaitingPlayerAccepted = True
+		boss.registeredNewsMalfunctions = malfunctions
+		boss.registeredProgrammeMalfunctions = malfunctions
+		Return boss
+	End Method
+
+	Method TestBossClassicTalksDailyAtWorkdayStart() { test }
+		SetClassic()
+		Local boss:TPlayerBoss = CreateBoss(0)
+		boss.onGameMinute(GetTime(3, 16, 0))
+		assertFalse(boss.awaitingPlayerVisit, "no call at 16:00")
+		boss.onGameMinute(GetTime(3, 17, 0))
+		assertTrue(boss.awaitingPlayerVisit, "daily talk at workday start, even without malfunctions")
+	End Method
+
+	Method TestBossClassicKeepsMalfunctionsOverNight() { test }
+		SetClassic()
+		Local boss:TPlayerBoss = CreateBoss(2)
+		boss.onGameMinute(GetTime(4, 3, 0))
+		assertEqualsI(2, boss.registeredNewsMalfunctions, "not reset at 03:00")
+		boss.onGameMinute(GetTime(4, 17, 0))
+		assertTrue(boss.awaitingPlayerVisit, "called at workday start")
+		assertEqualsI(2, boss.registeredProgrammeMalfunctions, "kept for the talk")
+
+		boss.onGameMinute(GetTime(4, 18, 0))
+		assertEqualsI(0, boss.registeredNewsMalfunctions, "news reset when the evening begins")
+		assertEqualsI(0, boss.registeredProgrammeMalfunctions, "programme reset when the evening begins")
+	End Method
+
+	Method TestBoss24hUnchanged() { test }
+		Local boss:TPlayerBoss = CreateBoss(0)
+		boss.onGameMinute(GetTime(3, 17, 0))
+		assertFalse(boss.awaitingPlayerVisit, "no daily talk without malfunctions")
+
+		boss = CreateBoss(1)
+		boss.onGameMinute(GetTime(3, 17, 0))
+		assertFalse(boss.awaitingPlayerVisit, "no call at 17:00")
+		boss.onGameMinute(GetTime(3, 18, 0))
+		assertEqualsI(1, boss.registeredNewsMalfunctions, "no reset at 18:00")
+		boss.onGameMinute(GetTime(3, 16, 0))
+		assertTrue(boss.awaitingPlayerVisit, "call at 16:00 with malfunctions")
+
+		boss.onGameMinute(GetTime(4, 3, 0))
+		assertEqualsI(0, boss.registeredNewsMalfunctions, "reset at 03:00")
+	End Method
+
+	Method TestBettyOfficeHours() { test }
+		assertFalse(RoomHandler_Betty.IsOfficeHour(8), "24h: 8")
+		assertTrue(RoomHandler_Betty.IsOfficeHour(9), "24h: 9")
+		assertTrue(RoomHandler_Betty.IsOfficeHour(16), "24h: 16")
+		assertFalse(RoomHandler_Betty.IsOfficeHour(17), "24h: 17")
+
+		SetClassic()
+		assertFalse(RoomHandler_Betty.IsOfficeHour(16), "classic: 16")
+		For Local hour:Int = 17 To 23
+			assertTrue(RoomHandler_Betty.IsOfficeHour(hour), "classic: " + hour)
+		Next
+		assertTrue(RoomHandler_Betty.IsOfficeHour(0), "classic: 0")
+		assertFalse(RoomHandler_Betty.IsOfficeHour(1), "classic: 1")
+		assertFalse(RoomHandler_Betty.IsOfficeHour(9), "classic: 9")
+	End Method
+
+	Method TestClassicStartTime() { test }
+		SetClassic()
+		GetGame().SetStartYear(1985)
+		Local startDay:Int = GetWorldTime().GetDay(GetWorldTime().GetTimeStart())
+		GetGame().SetClassicStartTime()
+		assertEqualsI(startDay, GetWorldTime().GetDay(), "start day")
+		assertEqualsI(GameRules.workdayStartHour, GetWorldTime().GetDayHour(), "workday start hour")
+		assertEqualsI(0, GetWorldTime().GetDayMinute(), "minute")
+		assertEqualsI(0, GetWorldTime().GetDayHour(GetWorldTime().GetTimeStart()), "world start stays at midnight")
+	End Method
+
+	Method Test24hStartTimeUnchanged() { test }
+		GetGame().SetStartYear(1985)
+		Local startTime:Long = GetWorldTime().GetTimeGone()
+		GetGame().SetClassicStartTime()
+		assertEqualsL(startTime, GetWorldTime().GetTimeGone(), "24h starts at midnight")
+	End Method
+
+	Method TestClassicStartProgrammeSlot() { test }
+		SetClassic()
+		assertEqualsL(GetTime(3, 18, 0), TGame.GetClassicStartSlotTime(GetTime(3, 17, 0)), "17:00 -> 18:00")
+		assertEqualsL(GetTime(3, 18, 0), TGame.GetClassicStartSlotTime(GetTime(3, 18, 4)), "18:04 -> 18:00")
+		assertEqualsL(GetTime(3, 19, 0), TGame.GetClassicStartSlotTime(GetTime(3, 18, 5)), "18:05 -> 19:00")
+		assertEqualsL(GetTime(4, 0, 0), TGame.GetClassicStartSlotTime(GetTime(3, 23, 30)), "23:30 -> 0:00 next day")
+		assertEqualsL(GetTime(4, 18, 0), TGame.GetClassicStartSlotTime(GetTime(4, 0, 30)), "0:30 -> 18:00")
+	End Method
 End Type

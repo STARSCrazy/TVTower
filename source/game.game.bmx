@@ -276,6 +276,10 @@ Type TGame Extends TGameBase {_exposeToLua="selected"}
 		'trigger setting current language for database language update
 		TriggerBaseEvent(GameEventKeys.App_OnSetLanguage, New TData.Add("languageCode", TLocalization.GetCurrentLanguageCode()), Self)
 
+		'classic mode: the first workday begins with the figures coming
+		'in and visiting their boss
+		If startNewGame Then TClassicWorkday.GetInstance().BeginGameStart()
+
 		?bmxng
 		if OCM.enabled
 			OCM.FetchDump("GAMESTART")
@@ -859,13 +863,18 @@ endrem
 		figure.SetParent(GetBuilding().buildingInner)
 		figure.MoveToOffscreen()
 		figure.area.MoveX(playerID*3 + (playerID Mod 2)*15)
-		'forcefully send (no controlling possible until reaching the target)
-		'GetPlayer(i).GetFigure().SendToDoor( GetRoomDoorBasecollection().GetFirstByDetails("office", i), True)
-		Local newsDoor:TRoomDoorBase = GetRoomDoorBasecollection().GetFirstByDetails("news", playerID)
-		If Not newsDoor
-			Throw "No 'news' room found - broken config?"
+		'classic mode: the figures stay outside, the workday start
+		'(game start or 17:00) sends them to their boss
+		Local workdayRunning:Int = TClassicWorkday.GetInstance().GetState() = TClassicWorkday.STATE_WORKING
+		If Not GameRules.IsClassicMode() Or (isRestartingPlayer And workdayRunning)
+			'forcefully send (no controlling possible until reaching the target)
+			'GetPlayer(i).GetFigure().SendToDoor( GetRoomDoorBasecollection().GetFirstByDetails("office", i), True)
+			Local newsDoor:TRoomDoorBase = GetRoomDoorBasecollection().GetFirstByDetails("news", playerID)
+			If Not newsDoor
+				Throw "No 'news' room found - broken config?"
+			EndIf
+			figure.ForceChangeTarget(Int(newsDoor.area.x) + 60, Int(newsDoor.area.y))
 		EndIf
-		figure.ForceChangeTarget(Int(newsDoor.area.x) + 60, Int(newsDoor.area.y))
 
 
 
@@ -1088,7 +1097,9 @@ endrem
 
 '		SortList(playerCollection.adContracts)
 		Local currentLicence:TProgrammeLicence = playerCollection.GetSingleLicenceAtIndex(0)
-		If currentLicence
+		If currentLicence And GameRules.IsClassicMode()
+			SetupClassicStartProgrammePlan(playerID, currentLicence, programmeData)
+		ElseIf currentLicence
 			Local startHour:Int = 0
 			Local currentHour:Int = 0
 			Local startDay:Int = GetWorldTime().GetDay()
@@ -1142,6 +1153,60 @@ endrem
 	End Method
 
 
+	'classic mode: the opening show starts the first evening, the
+	'infomercial and the start ads fill the rest of that evening
+	Method SetupClassicStartProgrammePlan(playerID:Int, licence:TProgrammeLicence, programmeData:TProgrammeData)
+		Local playerCollection:TPlayerProgrammeCollection = GetPlayerProgrammeCollection(playerID)
+		Local playerPlan:TPlayerProgrammePlan = GetPlayerProgrammePlan(playerID)
+
+		Local startTime:Long = GetClassicStartSlotTime(GetWorldTime().GetTimeGone())
+		Local startDay:Int = GetWorldTime().GetDay(startTime)
+		Local startHour:Int = GetWorldTime().GetDayHour(startTime)
+
+		'adjust opener live-time
+		programmeData.releaseTime = GetWorldTime().GetTimeGoneForGameTime(0, startDay, startHour, 5)
+		Local broadcast:TProgramme = TProgramme.Create(licence)
+		playerPlan.SetProgrammeSlot(broadcast, startDay, startHour)
+		'disable control of that programme
+		broadcast.licence.SetControllable(False)
+		'disable availability
+		broadcast.data.setBroadcastFlag(TVTBroadcastMaterialSourceFlag.NOT_AVAILABLE, True)
+		'does not affect betty (if set to be trash/paid somewhen)
+		broadcast.data.setBroadcastFlag(TVTBroadcastMaterialSourceFlag.IGNORED_BY_BETTY, True)
+
+		'add the last ad as infomercial after the show (if the evening
+		'is long enough)
+		Local infomercialTime:Long = startTime + licence.getData().getBlocks() * TWorldTime.HOURLENGTH
+		Local infomercialHour:Int = GetWorldTime().GetDayHour(infomercialTime)
+		If GameRules.IsBroadcastHour(infomercialHour)
+			playerPlan.SetProgrammeSlot(New TAdvertisement.Create(playerCollection.GetAdContractAtIndex(2)), GetWorldTime().GetDay(infomercialTime), infomercialHour)
+		EndIf
+
+		'place ads for the hours of the first evening
+		Local adTime:Long = startTime
+		For Local adContract:TAdContract = EachIn playerCollection.GetAdContracts()
+			For Local spotIndex:Int = 1 To adContract.GetSpotCount()
+				If Not GameRules.IsBroadcastHour(GetWorldTime().GetDayHour(adTime)) Then Exit
+				playerPlan.SetAdvertisementSlot(New TAdvertisement.Create(adContract), GetWorldTime().GetDay(adTime), GetWorldTime().GetDayHour(adTime))
+				adTime :+ TWorldTime.HOURLENGTH
+			Next
+		Next
+	End Method
+
+
+	'classic mode: time of the first broadcast slot at or after the
+	'given time (programmes must start within the first 5 minutes)
+	Function GetClassicStartSlotTime:Long(time:Long)
+		Local slotTime:Long = GetWorldTime().GetTimeGoneForGameTime(0, GetWorldTime().GetDay(time), GetWorldTime().GetDayHour(time), 0)
+		If GetWorldTime().GetDayMinute(time) >= 5 Then slotTime :+ TWorldTime.HOURLENGTH
+		For Local i:Int = 0 Until 24
+			If GameRules.IsBroadcastHour(GetWorldTime().GetDayHour(slotTime)) Then Exit
+			slotTime :+ TWorldTime.HOURLENGTH
+		Next
+		Return slotTime
+	End Function
+
+
 	'- kann vor Spielstart durchgefuehrt werden
 	'- kann mehrfach ausgefuehrt werden
 	Function ColorizePlayerExtras(playerID:Int)
@@ -1158,6 +1223,17 @@ endrem
 	End Function
 
 
+	'classic mode: the first workday begins at workday start of the
+	'start day (the world start stays at midnight, so day counting is
+	'the same as in 24h mode)
+	Method SetClassicStartTime()
+		If Not GameRules.IsClassicMode() Then Return
+
+		Local startDay:Int = GetWorldTime().GetDay(GetWorldTime().GetTimeStart())
+		GetWorldTime().SetTimeGone(GetWorldTime().GetTimeGoneForGameTime(0, startDay, GameRules.workdayStartHour, 0))
+	End Method
+
+
 	Method PrepareNewGame:Int()
 		TriggerBaseEvent(GameEventKeys.Game_OnPrepareNewGame, New TData.AddNumber("startYear", userStartYear), Null, self)
 		Local stepData:TData = New TData
@@ -1165,6 +1241,7 @@ endrem
 		'=== SET DEFAULTS ===
 		EmitPrepareStepEvent(0, 2, stepData)
 		SetStartYear(userStartYear)
+		SetClassicStartTime()
 
 
 		'=== START TIPS ===

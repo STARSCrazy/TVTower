@@ -14,6 +14,7 @@ Import "game.broadcastmaterial.advertisement.bmx"
 
 Import "game.player.programmeplan.bmx"
 Import "game.player.boss.bmx"
+Import "game.classicworkday.bmx"
 
 Import "game.newsagency.bmx"
 
@@ -511,8 +512,17 @@ Type TLuaFunctions Extends TLuaFunctionsBase {_exposeToLua}
 	End Method
 	
 	
+	'classic mode: no figure movement while closing time and until the
+	'figure reached its boss at workday start
+	Method IsFigureCommandLocked:Int()
+		Return TClassicWorkday.GetInstance().IsFigureCommandLocked(Self.ME)
+	End Method
+
+
 	'send figure to a specific target (room, hotspot, ...)
 	Method doGoToTarget:Int(targetID:Int = 0)
+		If IsFigureCommandLocked() Then Return Self.RESULT_NOTALLOWED
+
 		Local t:Object = GetBuildingBase().GetTarget(targetID)
 		if t
 			If TFigure(GetPlayerBase(Self.ME).GetFigure()).SendToTarget(t)
@@ -529,6 +539,8 @@ Type TLuaFunctions Extends TLuaFunctionsBase {_exposeToLua}
 	'send figure to a specific room
 	'attention: the first found door is used
 	Method doGoToRoom:Int(roomId:Int = 0)
+		If IsFigureCommandLocked() Then Return Self.RESULT_NOTALLOWED
+
 		Local room:TRoom = GetRoomCollection().Get(roomId)
 		If room
 			Local door:TRoomDoorBase = GetRoomDoorCollection().GetMainDoorToRoom(room.id)
@@ -547,6 +559,8 @@ Type TLuaFunctions Extends TLuaFunctionsBase {_exposeToLua}
 
 	'set forceLeave to "True" to forcefully leave the room
 	Method doLeaveRoom:Int(forceLeave:Int)
+		If IsFigureCommandLocked() Then Return Self.RESULT_NOTALLOWED
+
 		If TFigure(GetPlayerBase(Self.ME).GetFigure()).LeaveRoom(forceLeave)
 			Return Self.RESULT_OK
 		Else
@@ -570,6 +584,8 @@ Type TLuaFunctions Extends TLuaFunctionsBase {_exposeToLua}
 
 
 	Method doGoToRelative:Int(relX:Int = 0, relYFloor:Int = 0) 'Nur x wird unterstuetzt. Negativ: Nach links; Positiv: nach rechts
+		If IsFigureCommandLocked() Then Return Self.RESULT_NOTALLOWED
+
 		TFigure(GetPlayerBase(Self.ME).GetFigure()).GoToCoordinatesRelative(relX, relYFloor)
 		Return Self.RESULT_OK
 	End Method

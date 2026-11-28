@@ -99,9 +99,16 @@ Type RoomHandler_Betty extends TRoomHandler
 		Local time:Long = triggerEvent.GetData().GetLong("time",-1)
 		Local hour:Int = GetWorldTime().GetDayHour(time)
 		Local bettyRoom:TRoom=GetRoomCollection().GetFirstByDetails("", "betty")
-		If bettyRoom and (hour < 9 or hour > 16)
+		If bettyRoom and Not IsOfficeHour(hour)
 			bettyRoom.setBlocked(TWorldTime.HOURLENGTH, TROOM.BLOCKEDSTATE_NO_OFFICE_HOUR, false)
 		EndIf
+	End Function
+
+
+	'classic mode: open during the whole workday
+	Function IsOfficeHour:Int(hour:Int)
+		If GameRules.IsClassicMode() Then Return GameRules.IsWorkdayHour(hour)
+		Return hour >= 9 And hour <= 16
 	End Function
 
 	'alternative to "onEnterRoom" - which does not trigger when loading

@@ -305,6 +305,19 @@ Type TElevator Extends TEntity
 	End Method
 
 
+	'remove all call and send routes of a figure (eg. figure is
+	'removed from the building)
+	Method RemoveRoutesOfFigure(figure:TFigureBase)
+		Local toRemove:TFloorRoute[]
+		For Local route:TFloorRoute = EachIn FloorRouteList
+			If route.who = figure Then toRemove :+ [route]
+		Next
+		For Local route:TFloorRoute = EachIn toRemove
+			RemoveRoute(route)
+		Next
+	End Method
+
+
 	Method RemoveRoute(route:TFloorRoute)
 		If (route <> Null)
 			FloorRouteList.remove(route)
