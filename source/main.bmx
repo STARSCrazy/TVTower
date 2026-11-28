@@ -369,6 +369,7 @@ Include "gamefunctions.bmx"
 Include "gamefunctions_rooms.bmx"				'basic roomtypes with handling
 Include "gamefunctions_sound.bmx"				'TVTower spezifische Sounddefinitionen
 Include "gameDebug/gamefunctions_debug.bmx"
+Include "gameDebug/game.debug.aibench.bmx"
 
 Include "game.menu.escapemenu.bmx"
 
@@ -8016,6 +8017,9 @@ TProfiler.Enter("GameLoop")
 		App.ProcessRunningInBackground()
 
 		GetDeltaTimer().Loop()
+
+		'AI benchmark harness (env TVT_AI_BENCH, off in normal games)
+		If TAIBench.IsEnabled() Then TAIBench.Update()
 
 		'process events not directly triggered
 		'process "onMinute" etc. -> App.OnUpdate, App.OnDraw ...

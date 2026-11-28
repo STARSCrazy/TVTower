@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- phase savegames (day 1, 10, 25) from one game of the current AI
+     against the reference AI, 24h mode -->
+<aibench>
+	<days value="25" />
+	<saveAtDays value="1,10,25" />
+	<saveDir value="D:/AIPC/tvtower-ai-saves" />
+	<saveName value="phase-24h" />
+	<outCsv value="D:/AIPC/tvtower-aibench/phases/phases.csv" />
+	<broadcastMode value="0" />
+	<seed value="5000" />
+	<aiName1 value="current" />
+	<aiSkill1 value="normal" />
+	<aiScript2 value="D:/AIPC/tvtower-ai-reference/res/ai/DefaultAIPlayer/DefaultAIPlayer.lua" />
+	<aiName2 value="reference" />
+	<aiName3 value="current" />
+	<aiSkill3 value="normal" />
+	<aiScript4 value="D:/AIPC/tvtower-ai-reference/res/ai/DefaultAIPlayer/DefaultAIPlayer.lua" />
+	<aiName4 value="reference" />
+</aibench>

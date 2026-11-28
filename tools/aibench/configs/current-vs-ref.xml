@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- current branch AI (skill normal, styles from the game ID) against the
+     reference AI. 14 days, 24h mode (scale up with run_series.ps1 -Days 28). -->
+<aibench>
+	<days value="14" />
+	<outCsv value="D:/AIPC/tvtower-aibench/current-vs-ref/current-vs-ref.csv" />
+	<broadcastMode value="0" />
+	<seed value="2000" />
+	<aiName1 value="current" />
+	<aiSkill1 value="normal" />
+	<aiScript2 value="D:/AIPC/tvtower-ai-reference/res/ai/DefaultAIPlayer/DefaultAIPlayer.lua" />
+	<aiName2 value="reference" />
+	<aiName3 value="current" />
+	<aiSkill3 value="normal" />
+	<aiScript4 value="D:/AIPC/tvtower-ai-reference/res/ai/DefaultAIPlayer/DefaultAIPlayer.lua" />
+	<aiName4 value="reference" />
+</aibench>

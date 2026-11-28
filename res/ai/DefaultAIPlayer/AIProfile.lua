@@ -456,7 +456,8 @@ end
 -- ExpansionPriority become risk/news/expansion, and on "normal" skill
 -- BrainSpeed/startTaskAtPriority stay as they were (= today's AI).
 -- level: AI skill level, mainStyle: see GetMainStyle
-function AIProfile.MigrateLegacy(player, level, mainStyle, rnd)
+-- secondaryStyle: optional (nil = random), e.g. forced by the benchmark
+function AIProfile.MigrateLegacy(player, level, mainStyle, rnd, secondaryStyle)
 	rnd = rnd or math.random
 
 	if player.Skill == nil then
@@ -469,7 +470,7 @@ function AIProfile.MigrateLegacy(player, level, mainStyle, rnd)
 	end
 
 	if player.Personality == nil then
-		local personality = AIProfile.MakePersonality(mainStyle, nil, rnd)
+		local personality = AIProfile.MakePersonality(mainStyle, secondaryStyle, rnd)
 		if isSet(player.Ventruesome) then personality.risk = player.Ventruesome end
 		if isSet(player.NewsPriority) then personality.news = player.NewsPriority end
 		if isSet(player.ExpansionPriority) then personality.expansion = player.ExpansionPriority end
@@ -477,6 +478,18 @@ function AIProfile.MigrateLegacy(player, level, mainStyle, rnd)
 	end
 
 	AIProfile.SyncLegacy(player)
+end
+
+
+-- "Main/Secondary" (e.g. "Image/Growth") -> main, secondary
+-- Only the AI benchmark harness sets such a value (TVT.GetForcedAIStyles);
+-- empty or unknown styles give nil (the normal assignment is used).
+function AIProfile.ParseForcedStyles(text)
+	if type(text) ~= "string" or text == "" then return nil, nil end
+	local main, secondary = text:match("^%s*([%a]+)%s*/?%s*([%a]*)%s*$")
+	if not isStyle(main) then return nil, nil end
+	if not isStyle(secondary) or secondary == main then secondary = nil end
+	return main, secondary
 end
 
 

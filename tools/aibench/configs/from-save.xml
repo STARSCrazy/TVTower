@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- load the day-10 phase save with fresh AIs and play to day 12
+     (days counts from the original game start) -->
+<aibench>
+	<days value="12" />
+	<savegame value="D:/AIPC/tvtower-ai-saves/phase-24h-day010.zst" />
+	<outCsv value="D:/AIPC/tvtower-aibench/from-save/from-save.csv" />
+	<aiName1 value="current" />
+	<aiSkill1 value="normal" />
+	<aiScript2 value="D:/AIPC/tvtower-ai-reference/res/ai/DefaultAIPlayer/DefaultAIPlayer.lua" />
+	<aiName2 value="reference" />
+	<aiName3 value="current" />
+	<aiSkill3 value="normal" />
+	<aiScript4 value="D:/AIPC/tvtower-ai-reference/res/ai/DefaultAIPlayer/DefaultAIPlayer.lua" />
+	<aiName4 value="reference" />
+</aibench>

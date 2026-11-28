@@ -1,0 +1,169 @@
+# KI-Benchmark (AI-vs-AI-Serien)
+
+Werkzeug, um KI-Versionen gegeneinander spielen zu lassen und ihre Stärke
+statistisch zu vergleichen. Im normalen Spiel ist es aus.
+
+## Bestandteile
+
+| Datei | Zweck |
+|---|---|
+| `source/gameDebug/game.debug.aibench.bmx` | Harness im Spiel (per `Include` in `main.bmx`, aktiv nur mit Env `TVT_AI_BENCH`) |
+| `tools/aibench/run_series.ps1` | startet n Partien nacheinander, rotiert Sitzplätze |
+| `tools/aibench/evaluate.py` | z-Scores, Score, Mittelwert ± 95-%-KI je Gruppe |
+| `tools/aibench/configs/*.xml` | Bench-Konfigurationen (smoke, speed, ref-vs-ref, current-vs-ref, classic, phases, from-save) |
+
+## Ablauf einer Partie
+
+`TVT_AI_BENCH=<bench.xml>` gesetzt → das Spiel
+
+1. startet aus dem Hauptmenü eine Einzelspieler-Partie (wie der Start-Knopf des
+   Einstellungs-Bildschirms, ohne Klick) oder lädt `savegame`,
+2. setzt in `GameRules.devConfig` **nur im Speicher** `playerAIScript<N>`,
+   `aiStyles<N>` und `DEV_SYNC_AI_ON_TIME` (`config/DEV.xml` bleibt unberührt),
+3. setzt die KI-Stärke je Spieler (`aiSkill<N>`, Wirtschaft der KI bleibt „normal"),
+4. schaltet Spieler 1 auf KI, Ingame-Hilfe/Autosave/Ton aus, Zeitraffer auf `speed`
+   (mit `ups` Updates pro Sekunde), Zeichnen aus (`renderFps` 0), KI-Logdateien aus
+   und App-Log nur Warnungen/Fehler (`quietLog` 1),
+5. schreibt um 02:00 jedes Tages je Spieler eine CSV-Zeile für den abgelaufenen Tag,
+6. speichert an `saveAtDays` nach `saveDir` und beendet sich nach `days`.
+
+Nebenbei entsteht `<outCsv>.log` mit Startdaten und Echtzeit je Spieltag.
+
+## Bench-XML
+
+```xml
+<aibench>
+	<days value="28" />                <!-- Spieltag (seit Spielstart), nach dem beendet wird -->
+	<outCsv value="D:/AIPC/tvtower-aibench/x/x.csv" />
+	<broadcastMode value="0" />        <!-- 0 = 24h, 1 = klassisch -->
+	<savegame value="..." />           <!-- optional: Spielstand statt neuer Partie -->
+	<aiScript2 value="D:/AIPC/tvtower-ai-reference/res/ai/DefaultAIPlayer/DefaultAIPlayer.lua" />
+	<aiName2 value="reference" />      <!-- Spalte "script"; ohne aiScript: "current" -->
+	<aiSkill1 value="hard" />          <!-- easy/normal/hard, Standard normal -->
+	<aiStyles1 value="Image/Growth" /> <!-- erzwungene Spielwege, sonst aus der Spiel-ID -->
+	<seed value="1000" />              <!-- Zufallsbasis der Engine, 0 = zufällig -->
+	<speed value="24000" />            <!-- Zeitfaktor (Standard 24000), siehe Tempo -->
+</aibench>
+```
+
+Weitere optionale Werte: `run`, `rotate` (setzt `run_series.ps1`), `syncAI`
+(Standard 1: das Spiel wartet jede Minute, bis alle KIs ihre Ereignisse
+abgearbeitet haben – so hinkt keine KI bei hohem Tempo hinterher),
+`renderFps` (0 = gar nicht zeichnen), `ups` (Standard `speed*60/1000`),
+`quietLog` (1), `saveAtDays` (z. B. `1,10,25`), `saveDir`
+(`D:/AIPC/tvtower-ai-saves`), `saveName` (`phase`), `freshAI` (1: geladene
+Spielstände bekommen frisch gestartete KIs), `startYear` (1985),
+`maxRealMinutes` (0 = aus).
+
+Sitzplätze: Spieler P spielt mit den Werten von Sitz `((P-1+rotate) mod 4)+1`.
+
+### Erzwungene Spielwege
+
+`aiStyles<N>` landet im Speicher-Dev-Config. Die aktuelle KI liest ihn in
+`DefaultAIPlayer:initProfile()` über `TVT.GetForcedAIStyles()` – nur beim
+Anlegen eines neuen Profils und nur, wenn ein gültiger Wert gesetzt ist; sonst
+gilt die normale Zuteilung über `TVT.GetGameID()`. Die KI meldet die benutzten
+Spielwege über `MY.SetAIStringData("profileStyles", …)`; daraus stammt die
+CSV-Spalte `styles` (`-` bei der Referenz-KI).
+
+## CSV-Spalten
+
+| Spalte | Bedeutung |
+|---|---|
+| `run, day, player` | Partie, Spieltag (Tage seit Spielstart), Spieler 1–4 |
+| `script, skill, styles` | Name der KI, KI-Stärke, benutzte Spielwege |
+| `money, credit` | Kontostand, Kredit |
+| `netWorth` | Geld − Kredit + Verkaufswert der Sender + Verkaufswert der Lizenzen |
+| `primeShare, totalShare` | Marktanteil unter den 4 Sendern (eigenes Programm-Publikum / Publikum aller), Mittel über 18–23 Uhr bzw. alle Sendestunden des Vortags |
+| `image` | durchschnittliches Image |
+| `reach` | Reichweite (Empfänger) |
+| `bettyLove` | Bettys Zuneigung (`GetBetty().GetInLove`) |
+| `contractsDone, contractsFailed` | erfüllte/geplatzte Werbeverträge (kumuliert) |
+| `outageHours` | Sendestunden des Vortags ohne Programm |
+| `luaErrors` | Lua-Fehler der KI (kumuliert, über Neustarts nach Bankrott) |
+| `aiTickMs` | Echtzeit der KI-Ereignisse des Tages / Spielminuten-Ticks (ms je Minute) |
+| `bankruptcies` | Bankrotte bis zu diesem Tag |
+| `minutes, aiTicks, aiMaxQueue` | Spielminuten des Tages, davon von der KI verarbeitete Ticks, größte Ereignis-Warteschlange (Kontrolle fürs Tempo) |
+
+## Serie starten
+
+```powershell
+cd D:\Entwicklung\TVTower
+pwsh tools/aibench/run_series.ps1 -Config tools/aibench/configs/ref-vs-ref.xml -Runs 20 -RotateSeats
+python tools/aibench/evaluate.py D:/AIPC/tvtower-aibench/ref-vs-ref/ref-vs-ref.csv
+```
+
+- `-Parallel n` (Standard 10; wer nebenher am PC arbeitet, nimmt weniger) startet bis zu n Partien gleichzeitig. Jede läuft in
+  `<OutDir>/instances/instK/` mit eigener Kopie der Exe und Junctions auf `res/`,
+  `config/`, `docs/` des Spiels – `logfiles/` und `savegames/` (schreibt das Spiel
+  neben die Exe) sind so je Instanz getrennt. Jeder Lauf schreibt seine eigene CSV
+  (`csv/runNNN.csv`); fertige Läufe werden an die Serien-CSV (`outCsv`) angehängt.
+- Das Spiel startet minimiert (`Start-Process -WindowStyle Minimized`), es gibt
+  keine simulierten Eingaben.
+- `-RotateSeats`: Lauf r nutzt `rotate = (r-1) mod 4`; Läufe einer Runde (4 Läufe)
+  teilen sich den Seed (`seed + floor((r-1)/4)`), so spielt jede KI jeden Platz in
+  derselben Welt. Ohne Rotation: `seed + r - 1`.
+- Überschreiben: `-Runs`, `-Days`, `-Speed`, `-OutCsv`, `-Savegame`, `-SaveAtDays`,
+  `-StartRun`, `-OutDir`, `-TimeoutMinutes`. Normale Vergleiche: 8 Läufe × 14 Tage;
+  20 × 28 nur an Meilensteinen.
+- Ausgaben je Serie: `configs/runNNN.xml`, `csv/runNNN.csv(.log)`,
+  `logs/runNNN-errors.txt` (Kopie von `logfiles/log.app.error.txt` der Instanz),
+  `runs.csv` (Echtzeit, Exit-Code, Fehlerzeilen ohne Kopfzeilen, Timeout).
+- Ergebnisse gehören nach `D:\AIPC\tvtower-aibench\` (nicht ins Repo).
+
+## Auswertung
+
+`evaluate.py <csv...> [--days 14,28] [--group script,skill,styles]`
+
+- Je Partie und Stichtag z-Wert jeder Kennzahl unter den 4 Spielern
+  (Populations-Standardabweichung; ohne Streuung 0).
+- `score = 0.30 z(netWorth) + 0.20 z(primeShare) + 0.10 z(totalShare) + 0.15 z(image) + 0.10 z(reach) + 0.15 z(bettyLove) − 1 je Bankrott`
+- Gruppen (Standard Skript/Skill/Spielwege): erst Mittel der Gruppe innerhalb
+  einer Partie (Spieler einer Partie sind nicht unabhängig), dann Mittelwert und
+  95-%-Konfidenzintervall (Student-t) über die Partien, dazu Siege und mittlerer Rang.
+- Treffen genau zwei Gruppen in jeder Partie aufeinander, wird die gepaarte
+  Differenz je Partie mit KI ausgegeben – das ist die Zahl für „A ist stärker als B".
+  Für ungleich zusammengesetzte Spielwege `--group script` (oder `script,skill`) nutzen.
+- `python tools/aibench/evaluate.py --selftest` prüft die Rechnung.
+
+## Referenz-KI
+
+Die heutige KI (Stand `a7808af8`, vor allen KI-Änderungen dieses Zweigs) liegt
+eingefroren außerhalb des Repos:
+
+```bash
+mkdir -p /d/AIPC/tvtower-ai-reference
+cd /d/Entwicklung/TVTower && git archive a7808af8 res/ai | tar -x -C /d/AIPC/tvtower-ai-reference/
+```
+
+Bench-XML: `aiScript<N>` = `D:/AIPC/tvtower-ai-reference/res/ai/DefaultAIPlayer/DefaultAIPlayer.lua`
+(Schrägstriche, keine Backslashes – der Pfad landet in einem Lua-String).
+Die Engine setzt `CURRENT_WORKING_DIR` auf den Ordner des Skripts; alle
+`dofile`-Aufrufe der KI (auch `../CommonAI/`) gehen relativ dazu, die
+Referenz lädt also ihre eigenen Dateien. Sie nutzt noch
+`TVT.getBroadcastedProgrammeQuality` (in der Engine erhalten) – gewollt, als
+harte Messlatte.
+
+## Phasen-Spielstände
+
+`saveAtDays` speichert am Ende der genannten Tage (um 02:00; im klassischen
+Modus erst, sobald Speichern erlaubt ist) nach `saveDir/<saveName>-dayNNN.zst`.
+Spätere Läufe starten davon mit `savegame` (bzw. `run_series.ps1 -Savegame`);
+`days` ist dann der absolute Spieltag. Mit `freshAI=1` (Standard) bekommen alle
+vier Plätze frisch gestartete KIs mit den Skripten der Bench-XML.
+
+Vorhandene Stände (Seed 5000, current gegen reference, 24h-Modus):
+`D:/AIPC/tvtower-ai-saves/phase-24h-day001.zst`, `-day010.zst`, `-day025.zst`.
+Beispiel: `configs/from-save.xml` lädt Tag 10 und spielt bis Tag 12.
+
+## Tempo
+
+Siehe Messprotokoll `docs/superpowers/plans/2026-11-28-strong-ai-log.md`
+(Abschnitt Tempo): dort stehen der gewählte Zeitfaktor und die Echtzeit je Spieltag.
+
+## Build
+
+Gebenchmarkt wird mit dem Release-Build (`bmk makeapp -r -t gui -a TVTower.bmx`,
+`-r` = release, 32 bit, `TVTower.exe`). Ein Debug-Build (ohne `-r`) prüft
+zusätzlich jeden Array- und Objektzugriff und ist damit langsamer; für Serien
+immer den Release-Build nehmen.

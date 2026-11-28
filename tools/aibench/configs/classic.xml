@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- classic broadcast mode: current AI against the reference AI, 2 days -->
+<aibench>
+	<days value="2" />
+	<outCsv value="D:/AIPC/tvtower-aibench/classic/classic.csv" />
+	<broadcastMode value="1" />
+	<seed value="3000" />
+	<aiName1 value="current" />
+	<aiScript2 value="D:/AIPC/tvtower-ai-reference/res/ai/DefaultAIPlayer/DefaultAIPlayer.lua" />
+	<aiName2 value="reference" />
+	<aiName3 value="current" />
+	<aiScript4 value="D:/AIPC/tvtower-ai-reference/res/ai/DefaultAIPlayer/DefaultAIPlayer.lua" />
+	<aiName4 value="reference" />
+</aibench>

@@ -1098,6 +1098,8 @@ End Struct
 
 Type TLuaEngine
 	Field id:Int = 0
+	' number of Lua errors (compile, execute, function calls) of this engine
+	Field errorCount:Int = 0
 
 	' Pointer to current lua environment
 	Field _luaState:Byte Ptr
@@ -1401,6 +1403,7 @@ Type TLuaEngine
 			Local errorMessage:String = lua_tostring(_luaState, -1)
 			lua_pop(_luaState, 1)
 			TLogger.Log("TLuaEngine.SetSource()", "Failed to compile Lua source: " + errorMessage, LOG_ERROR)
+			errorCount :+ 1
 		EndIf
 
 		' Store the compiled chunk in the registry
@@ -1420,11 +1423,13 @@ Type TLuaEngine
 			Local errMsg:String = lua_tostring(_luaState, -1)
 			lua_pop(_luaState, 1)
 			TLogger.Log("TLuaEngine.Start()", "Failed to execute Lua chunk: " + errMsg, LOG_ERROR)
+			errorCount :+ 1
 		EndIf
 	End Method
 
 	
 	Method DumpError(errorType:String = "Error")
+		errorCount :+ 1
 		Local error:String = lua_tobbstring(_luaState, -1)
 		' remove error from stack
 		lua_pop(_luaState, 1)
@@ -1610,6 +1615,7 @@ Type TLuaEngine
 			' Log error if the object is invalid
 			Local ident:String = lua_tostring(_luaState, 2)
 			TLogger.Log("TLuaEngine", "[Engine " + id + "] Attempted to access ~q"+ident+"~q (method or property) of an invalid object. Object not exposed? Object name wrong? Lua is case-sensitive!", LOG_ERROR)
+			errorCount :+ 1
 			Return 0 'nothing pushed on the stack
 		EndIf
 		'lua_tostring should be enough for idents (no utf8 methods/field names) 
@@ -1677,6 +1683,7 @@ Type TLuaEngine
 		local objTypeId:TTypeID = _FindType(obj)
 		Local ident:String = lua_tostring(_luaState, 2)
 		TLogger.Log("TLuaEngine", "[Engine " + id + "] Object ~q" + objTypeId.name() + "~q does not have or expose property ~q" + ident + "~q. Access Failed.", LOG_ERROR)
+		errorCount :+ 1
 		Return 1 'nothing pushed to the stack
 	End Method
 
@@ -1703,6 +1710,7 @@ Type TLuaEngine
 			' Log error if the object is invalid
 			Local ident:String = lua_tostring(_luaState, 2)
 			TLogger.Log("TLuaEngine", "[Engine " + id + "] Attempted to set field ~q"+ident+"~q of an invalid object.", LOG_ERROR)
+			errorCount :+ 1
 			Return 0 'nothing pushed to the stack
 		EndIf
 
@@ -1711,9 +1719,11 @@ Type TLuaEngine
 			Local t:TTypeID = _FindType(obj)
 			If not t
 				TLogger.Log("TLuaEngine", "[Engine " + id + "] Type " + t.name() + " not exposed to Lua.", LOG_ERROR)
+				errorCount :+ 1
 			Else
 				Local ident:String = lua_tostring(_luaState, 2)
 				TLogger.Log("TLuaEngine", "[Engine " + id + "] Attempted to set not exposed field ~q"+t.name()+"."+ident+"~q.", LOG_ERROR)
+				errorCount :+ 1
 			EndIf
 			Return 0 'nothing pushed to the stack
 		EndIf
@@ -1724,6 +1734,7 @@ Type TLuaEngine
 			lua_pop(_luaState, passedArgumentCount)
 			Local ident:String = lua_tostring(_luaState, 2)
 			TLogger.Log("TLuaEngine", "[Engine " + id + "] reflection cache incorrect. Member is not a TField: ~q"+ident+"~q.", LOG_ERROR)
+			errorCount :+ 1
 			Return 0 'nothing pushed to the stack
 		EndIf
 		
@@ -1765,6 +1776,7 @@ Type TLuaEngine
 			' remove unprocessed arguments
 			lua_pop(_luaState, passedArgumentCount)
 			TLogger.Log("TLuaEngine", "[Engine " + id + "] Attempted to call method or read a property of an invalid object. Object garbage collected?", LOG_ERROR)
+			errorCount :+ 1
 
 			Return 0 'nothing pushed to the stack
 		EndIf
@@ -1774,10 +1786,12 @@ Type TLuaEngine
 
 		If Not TFunction(child.member) And Not TMethod(child.member) 
 			TLogger.Log("LuaEngine", "[Engine " + id + "] _Invoke() calling failed. No function/method given.", LOG_ERROR)
+			errorCount :+ 1
 			Return 0 'nothing pushed to the stack
 		EndIf
 		If Not obj 
 			TLogger.Log("LuaEngine", "[Engine " + id + "] _Invoke() calling ~q" + child.member.name() + "()~q failed. No or invalid parent given.", LOG_ERROR)
+			errorCount :+ 1
 			Return 0 'nothing pushed to the stack
 		EndIf
 
@@ -1845,6 +1859,7 @@ Type TLuaEngine
 		If passedArgumentCount <> argTypes.length
 			If not objType Then objType = _FindType(obj)
 			TLogger.Log("TLuaEngine", "[Engine " + id + "] _Invoke() calling ~q" + objType.name() + "." + child.member.name() + "()~q failed. " + passedArgumentCount + " argument(s) passed but " + argTypes.length+" argument(s) required.", LOG_ERROR)
+			errorCount :+ 1
 			Return 0 'nothing pushed to the stack
 		EndIf
 
@@ -1915,6 +1930,7 @@ Type TLuaEngine
 			if invalidArgs > 0
 				If not objType Then objType = _FindType(obj)
 				TLogger.Log("TLuaEngine", "[Engine " + id + "] _Invoke() failed to call ~q" + objType.name() + "." + child.member.name() + "()~q. " + invalidArgs + " invalid argument(s) passed.", LOG_ERROR)
+				errorCount :+ 1
 				Return 0 'nothing pushed to the stack
 			EndIf
 		EndIf

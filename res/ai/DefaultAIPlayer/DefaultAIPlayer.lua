@@ -146,9 +146,18 @@ end
 function DefaultAIPlayer:initProfile()
 	if self.Skill == nil or self.Personality == nil then
 		local mainStyle = AIProfile.GetMainStyle(TVT.ME, TVT.GetGameID())
-		AIProfile.MigrateLegacy(self, TVT.GetAISkill(), mainStyle, math.random)
+		-- AI benchmark harness only: forced "Main/Secondary" play styles
+		local forcedMain, forcedSecondary = nil, nil
+		if TVT.GetForcedAIStyles then
+			forcedMain, forcedSecondary = AIProfile.ParseForcedStyles(TVT.GetForcedAIStyles())
+		end
+		AIProfile.MigrateLegacy(self, TVT.GetAISkill(), forcedMain or mainStyle, math.random, forcedSecondary)
 	else
 		AIProfile.SyncLegacy(self)
+	end
+	-- visible for measurement tools (benchmark CSV), not used by the AI
+	if MY and MY.SetAIStringData then
+		MY.SetAIStringData("profileStyles", self.Personality.mainStyle .. "/" .. self.Personality.secondaryStyle)
 	end
 end
 

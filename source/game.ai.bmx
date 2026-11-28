@@ -34,6 +34,8 @@ Import "game.programmeproducer.bmx"
 
 
 Global AiLog:TLogFile[4]
+'False skips the AI log files (log.ai<N>.txt), eg. for benchmark series
+Global AiLogEnabled:Int = True
 For Local i:Int = 0 To 3
 	AiLog[i] = New TLogFile("AI Log v1.0", "log.ai"+(i+1)+".txt", True)
 	TLogger.AddManaged(AiLog[i]) 'so dumpLogs() dumps them too
@@ -75,7 +77,7 @@ Type TAi Extends TAiBase
 
 	Method AddLog(title:String, text:String, logLevel:Int) override
 		Super.AddLog(title, text, logLevel)
-		AiLog[Self.playerID-1].AddLog(text, True)
+		If AiLogEnabled Then AiLog[Self.playerID-1].AddLog(text, True)
 	End Method
 	
 	
@@ -715,6 +717,14 @@ Type TLuaFunctions Extends TLuaFunctionsBase {_exposeToLua}
 	End Method
 
 
+	'play styles "Main/Secondary" forced for this AI by the AI benchmark
+	'harness (in-memory dev config "aiStyles<playerID>", see
+	'source/gameDebug/game.debug.aibench.bmx); "" in normal games
+	Method GetForcedAIStyles:String()
+		Return GameRules.devConfig.GetString("aiStyles" + Self.ME, "")
+	End Method
+
+
 	Method GetStartDay:Int()	
 		Return GetWorldTime().GetStartDay()
 	End Method
@@ -758,6 +768,7 @@ Type TLuaFunctions Extends TLuaFunctionsBase {_exposeToLua}
 
 
 	Method addToLog:Int(text:String)
+		If Not AiLogEnabled Then Return False
 		text = StringHelper.RemoveUmlauts(text)
 		'text = StringHelper.UTF8toISO8859(text)
 

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 2-day smoke test: current AI (seats 1, 3) vs. reference AI (seats 2, 4) -->
+<aibench>
+	<days value="2" />
+	<outCsv value="D:/AIPC/tvtower-aibench/smoke/smoke.csv" />
+	<broadcastMode value="0" />
+	<aiName1 value="current" />
+	<aiSkill1 value="normal" />
+	<aiStyles1 value="Image/Growth" />
+	<aiScript2 value="D:/AIPC/tvtower-ai-reference/res/ai/DefaultAIPlayer/DefaultAIPlayer.lua" />
+	<aiName2 value="reference" />
+	<aiName3 value="current" />
+	<aiSkill3 value="hard" />
+	<aiScript4 value="D:/AIPC/tvtower-ai-reference/res/ai/DefaultAIPlayer/DefaultAIPlayer.lua" />
+	<aiName4 value="reference" />
+</aibench>

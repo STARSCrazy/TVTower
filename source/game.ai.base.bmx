@@ -31,6 +31,10 @@ Type TAiBase
 	Field lastEventTime:Int
 	Field currentEventStart:Int
 	Field currentEventID:Int
+	'real time (ms) spent handling events and their count (measurement,
+	'eg. for the AI benchmark harness)
+	Field eventTimeTotal:Long = 0 {nosave}
+	Field eventsHandled:Long = 0 {nosave}
 	Field toSynchronizeCount:Int = 0
 	Field eventQueue:TAIEvent[]
 
@@ -159,6 +163,8 @@ endrem
 
 		lastEventID = currentEventID
 		lastEventTime = Millisecs() - currentEventStart
+		eventTimeTotal :+ lastEventTime
+		eventsHandled :+ 1
 		currentEventID = 0 'indicator that we are done
 	End Method
 

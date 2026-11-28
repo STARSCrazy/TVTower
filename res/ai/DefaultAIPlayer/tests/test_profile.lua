@@ -302,3 +302,39 @@ function Test_ProfileSurvivesSaveLoad()
 		LuaTest.AssertNear(w, loaded.Personality:GetGenreWeight(genre), 0.0001, "genre weight " .. genre)
 	end
 end
+
+
+function Test_ForcedStylesFromBench()
+	-- parsing: "Main/Secondary", main only, invalid values
+	local main, secondary = AIProfile.ParseForcedStyles("Saboteur/Producer")
+	LuaTest.AssertEquals("Saboteur", main, "forced main")
+	LuaTest.AssertEquals("Producer", secondary, "forced secondary")
+	main, secondary = AIProfile.ParseForcedStyles("Growth")
+	LuaTest.AssertEquals("Growth", main, "main only")
+	LuaTest.AssertEquals(nil, secondary, "no secondary")
+	main, secondary = AIProfile.ParseForcedStyles("Image/Image")
+	LuaTest.AssertEquals("Image", main, "same style main")
+	LuaTest.AssertEquals(nil, secondary, "same style secondary dropped")
+	LuaTest.AssertEquals(nil, (AIProfile.ParseForcedStyles("")), "empty")
+	LuaTest.AssertEquals(nil, (AIProfile.ParseForcedStyles("Nonsense/Image")), "unknown main")
+	LuaTest.AssertEquals(nil, (AIProfile.ParseForcedStyles(nil)), "nil")
+
+	-- a new AI uses the forced styles and reports them via AIData
+	stubEngine(1, "hard", 12345)
+	TVT.GetForcedAIStyles = function() return "Specialist/Expander" end
+	local reported = {}
+	MY.SetAIStringData = function(key, value) reported[key] = value end
+	local player = LuaTest.NewInstance(DefaultAIPlayer, { LogLevel = LOG_OFF })
+	player:initParameters()
+	assertValidProfile(player)
+	LuaTest.AssertEquals("Specialist", player.Personality.mainStyle, "main style forced")
+	LuaTest.AssertEquals("Expander", player.Personality.secondaryStyle, "secondary style forced")
+	LuaTest.AssertEquals("Specialist/Expander", reported["profileStyles"], "styles reported")
+
+	-- without a forced value the game ID decides (normal games)
+	stubEngine(1, "hard", 12345)
+	TVT.GetForcedAIStyles = function() return "" end
+	player = LuaTest.NewInstance(DefaultAIPlayer, { LogLevel = LOG_OFF })
+	player:initParameters()
+	LuaTest.AssertEquals(AIProfile.GetMainStyle(2, 12345), player.Personality.mainStyle, "game ID style")
+end

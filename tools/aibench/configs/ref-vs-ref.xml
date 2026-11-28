@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A/A test: reference AI against itself (names refA/refB only label the seats)
+     to measure the noise of a series. 14 days, 24h mode (scale up with run_series.ps1 -Days 28). -->
+<aibench>
+	<days value="14" />
+	<outCsv value="D:/AIPC/tvtower-aibench/ref-vs-ref/ref-vs-ref.csv" />
+	<broadcastMode value="0" />
+	<seed value="1000" />
+	<aiScript1 value="D:/AIPC/tvtower-ai-reference/res/ai/DefaultAIPlayer/DefaultAIPlayer.lua" />
+	<aiName1 value="refA" />
+	<aiScript2 value="D:/AIPC/tvtower-ai-reference/res/ai/DefaultAIPlayer/DefaultAIPlayer.lua" />
+	<aiName2 value="refB" />
+	<aiScript3 value="D:/AIPC/tvtower-ai-reference/res/ai/DefaultAIPlayer/DefaultAIPlayer.lua" />
+	<aiName3 value="refA" />
+	<aiScript4 value="D:/AIPC/tvtower-ai-reference/res/ai/DefaultAIPlayer/DefaultAIPlayer.lua" />
+	<aiName4 value="refB" />
+</aibench>
