@@ -4904,6 +4904,7 @@ Type GameEvents
 		_eventListeners :+ [ EventManager.registerListenerFunction(GameEventKeys.Game_OnMinute, PlayersOnMinute) ]
 		_eventListeners :+ [ EventManager.registerListenerFunction(GameEventKeys.Game_OnDay, PlayersOnDay) ]
 		_eventListeners :+ [ EventManager.registerListenerFunction(GameEventKeys.Game_OnBegin, PlayersOnBeginGame) ]
+		_eventListeners :+ [ EventManager.registerListenerFunction(GameEventKeys.Game_OnWorkdayBegins, PlayersOnWorkdayBegins) ]
 		_eventListeners :+ [ EventManager.registerListenerFunction(GameEventKeys.Game_OnRealTimeSecond, PlayersOnRealTimeSecond) ]
 
 		_eventListeners :+ [ EventManager.registerListenerFunction(GameEventKeys.Game_SetPlayerBankruptBegin, PlayerOnSetBankrupt) ]
@@ -5741,6 +5742,19 @@ endrem
 			If player.isLocalAI()
 				player.PlayerAI.AddEventObj( New TAIEvent.SetID(TAIEvent.OnDayBegins))
 				'player.PlayerAI.CallOnDayBegins()
+			EndIf
+		Next
+		Return True
+	End Function
+
+
+	'classic mode: AI starts its day planning with the workday
+	Function PlayersOnWorkdayBegins:Int(triggerEvent:TEventBase)
+		If Not GetGame().isGameLeader() Then Return False
+
+		For Local player:TPLayer = EachIn GetPlayerCollection().players
+			If player.isLocalAI()
+				player.PlayerAI.AddEventObj( New TAIEvent.SetID(TAIEvent.OnWorkdayBegins))
 			EndIf
 		Next
 		Return True

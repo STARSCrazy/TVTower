@@ -654,3 +654,45 @@ end
 ]]--
 AITools = AIToolsClass()
 -- <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+
+-- ##### CLASSIC BROADCAST MODE #####
+-- classic mode: short workday and broadcasts only in the evening;
+-- the window itself is defined by the game rules (TVT.Rules)
+function IsClassicMode()
+	return TVT.Rules.IsClassicMode() == 1
+end
+
+
+-- returns the next "count" broadcast slots ({day=, hour=}) beginning
+-- with the given hour. Hours outside the broadcast window are skipped,
+-- so in 24h mode these are simply the next "count" hours.
+function GetUpcomingBroadcastSlots(day, hour, count)
+	local slots = {}
+	local offset = 0
+	-- the window repeats daily, so two days are enough to find all
+	while #slots < count and offset < 48 do
+		local slotDay, slotHour = FixDayAndHour(day, hour + offset)
+		if TVT.Rules.IsBroadcastHour(slotHour) == 1 then
+			table.insert(slots, {day = slotDay, hour = slotHour})
+		end
+		offset = offset + 1
+	end
+	return slots
+end
+
+
+-- number of broadcast slots of one evening (24h mode: 24)
+function GetEveningSlotCount()
+	return TVT.Rules.GetEveningHourCount()
+end
+
+
+-- tasks which should not start "too late in the day" use a fixed last
+-- hour in 24h mode. The classic workday (evening) lies completely after
+-- such hours, so there every workday hour is accepted instead.
+function IsNotTooLateToday(hour, lastHour)
+	if IsClassicMode() then
+		return TVT.Rules.IsWorkdayHour(hour) == 1
+	end
+	return hour <= lastHour
+end

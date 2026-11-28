@@ -315,11 +315,41 @@ function DefaultAIPlayer:OnDayBegins()
 	self.money = TVT:GetMoney()
 	self.image = TVT:GetImage(TVT.ME)
 	self.difficulty = MY.difficultyGUID
+
+	if IsClassicMode() then
+		-- midnight lies within the last broadcast hour of the evening,
+		-- so only do the bookkeeping now - the day planning starts with
+		-- the next workday (OnWorkdayBegins)
+		self.Stats:OnDayBegins()
+	else
+		--just in case we missed a "OnGameBegins"
+		self.Strategy:Start(self)
+
+		self.Stats:OnDayBegins()
+
+		self:PlanNewDay()
+	end
+
+	self:CleanUp()
+end
+
+
+-- classic mode: the workday begins (figure was sent to the boss)
+function DefaultAIPlayer:OnWorkdayBegins()
+	self.money = TVT:GetMoney()
+	self.image = TVT:GetImage(TVT.ME)
+	self.difficulty = MY.difficultyGUID
 	--just in case we missed a "OnGameBegins"
 	self.Strategy:Start(self)
 
-	self.Stats:OnDayBegins()
+	self:PlanNewDay()
 
+	--the evening's broadcasts begin soon - plan them first
+	self.TaskList[TASK_SCHEDULE].SituationPriority = 300
+end
+
+
+function DefaultAIPlayer:PlanNewDay()
 	--Strategie vorher anpassen / Aufgabenparameter anpassen
 	for k,v in pairs(self.TaskList) do
 		v:AdjustmentsForNextDay()
@@ -330,8 +360,30 @@ function DefaultAIPlayer:OnDayBegins()
 	for k,v in pairs(self.TaskList) do
 		v:OnDayBegins()
 	end
+end
 
-	self:CleanUp()
+
+-- classic mode: the engine refuses all figure commands during closing
+-- time, the night and until the figure reached its boss at workday
+-- start. The figure gets moved by the engine meanwhile, so a running
+-- task is abandoned and a fresh one starts once commands are allowed.
+function DefaultAIPlayer:IsFigureLocked()
+	if TVT.IsFigureCommandLocked() ~= 1 then
+		self.figureLocked = false
+		return false
+	end
+
+	if not self.figureLocked then
+		self.figureLocked = true
+		if self.CurrentTask ~= nil then
+			self:LogInfo("Figure locked (closing time) - aborting task " .. self.CurrentTask:typename())
+			-- a cancelled task is replaced by the next one once commands
+			-- are allowed again (TickProcessTask); keep it as CurrentTask
+			-- as room/target events are still forwarded to it
+			self.CurrentTask:SetAbort()
+		end
+	end
+	return true
 end
 
 
@@ -608,6 +660,10 @@ function BusinessStats:ReadStats()
 	local player = getAIPlayer()
 	local hour = player.hour
 	local minute = player.minute
+	-- classic mode: nothing is broadcast outside the evening window
+	if self.lastStatsReadMinute ~= minute and TVT.Rules.IsBroadcastHour(hour) ~= 1 then
+		self.lastStatsReadMinute = minute
+	end
 	if self.lastStatsReadMinute ~= minute then
 		-- read in new audience stats
 		if minute == 0 then
@@ -799,6 +855,15 @@ function OnDayBegins()
 	end
 	--reset
 	globalPlayer.logs = {}
+end
+
+
+-- classic mode: the workday begins (17:00)
+function OnWorkdayBegins()
+	if (aiIsActive) then
+		debugMsg("AI-Event: OnWorkdayBegins")
+		getAIPlayer():OnWorkdayBegins()
+	end
 end
 
 
@@ -997,6 +1062,11 @@ function OnTick(realTimeGone, gameTimeGone, systemTicks, totalTicks)
 
 
 	if (aiIsActive) then
+		-- classic mode: no actions while the figure is locked (night)
+		if getAIPlayer():IsFigureLocked() then
+			return
+		end
+
 		-- run tick analyze (read/save stats)
 		-- also run 1 TickProcessTask()
 		getAIPlayer():Tick()

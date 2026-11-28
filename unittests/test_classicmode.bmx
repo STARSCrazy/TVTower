@@ -944,3 +944,69 @@ Type ClassicModeDayTest Extends TTest
 		assertEqualsL(GetTime(4, 18, 0), TGame.GetClassicStartSlotTime(GetTime(4, 0, 0), 4), "0:00, 4 blocks -> 18:00 same day")
 	End Method
 End Type
+
+'AI: the workday event reaches the local AI players (classic day planning)
+Type ClassicModeAITest Extends TTest
+	Method InitTest() { before }
+		GameRules.Reset()
+		TTestKit.SetGame()
+	End Method
+
+	Method CleanUp() { after }
+		GetPlayerCollection().Set(1, Null)
+	End Method
+
+	Method TestWorkdayBeginsEventName() { test }
+		assertEquals("OnWorkdayBegins", TAIEvent.GetNameByID(TAIEvent.OnWorkdayBegins))
+	End Method
+
+	Method TestWorkdayBeginsReachesLocalAI() { test }
+		Local player:TPlayer = TTestKit.SetPlayer()
+		player.SetLocalAIControlled()
+		Local ai:TRecordingAI = New TRecordingAI
+		player.playerAI = ai
+
+		GameEvents.PlayersOnWorkdayBegins(Null)
+		assertEqualsI(1, ai.receivedIDs.length, "one event")
+		assertEqualsI(TAIEvent.OnWorkdayBegins, ai.receivedIDs[0], "workday event")
+	End Method
+
+	Method TestWorkdayBeginsSkipsHumans() { test }
+		Local player:TPlayer = TTestKit.SetPlayer()
+		player.SetLocalHumanControlled()
+		Local ai:TRecordingAI = New TRecordingAI
+		player.playerAI = ai
+
+		GameEvents.PlayersOnWorkdayBegins(Null)
+		assertEqualsI(0, ai.receivedIDs.length, "no event for humans")
+	End Method
+End Type
+
+
+'AI stub recording the events it receives
+Type TRecordingAI Extends TAiBase
+	Field receivedIDs:Int[]
+
+	Method AddEventObj(aiEvent:TAIEvent, handleNow:Int = False) override
+		receivedIDs :+ [aiEvent.id]
+	End Method
+
+	Method CallUpdate() override
+	End Method
+	Method CallOnRealtimeSecondTick(realTimeGone:Long, gameTimeGone:Long) override
+	End Method
+	Method CallOnInternalTick(gameTimeGone:Long) override
+	End Method
+	Method CallOnTick(gameTimeGone:Long) override
+	End Method
+	Method CallOnLoadState() override
+	End Method
+	Method CallOnSaveState() override
+	End Method
+	Method CallOnLoad() override
+	End Method
+	Method CallOnSave() override
+	End Method
+	Method CallOnInit() override
+	End Method
+End Type

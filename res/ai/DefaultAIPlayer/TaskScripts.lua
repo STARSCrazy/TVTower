@@ -95,7 +95,7 @@ end
 
 function TaskScripts:getStrategicPriority()
 	local player = getPlayer()
-	if player.hour > 18 then
+	if not IsNotTooLateToday(player.hour, 18) then
 		return 0.0
 	elseif player.currentAwardType == TVT.Constants.AwardType.CUSTOMPRODUCTION or player.nextAwardType == TVT.Constants.AwardType.CULTURE then
 		if self.producedForSammy == false then

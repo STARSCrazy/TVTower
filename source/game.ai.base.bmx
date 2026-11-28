@@ -142,6 +142,8 @@ endrem
 				CallLuaFunction("OnDayBegins", Null)
 			case TAIEvent.OnGameBegins
 				CallLuaFunction("OnGameBegins", Null)
+			case TAIEvent.OnWorkdayBegins
+				CallLuaFunction("OnWorkdayBegins", Null)
 			case TAIEvent.OnInit
 				CallLuaFunction("OnInit", Null)
 			case TAIEvent.OnMoneyChanged
@@ -567,6 +569,8 @@ Type TAIEvent {_exposeTolua}
 	Const OnRealtimeSecondTick:Int = 27
 	Const OnTick:Int = 28
 	Const OnInternalTick:Int = 29
+	'classic mode: the workday starts (17:00)
+	Const OnWorkdayBegins:Int = 30
 
 
 	Method SetID:TAIEvent(evID:int)
@@ -681,6 +685,8 @@ Type TAIEvent {_exposeTolua}
 				Return "OnTick"
 			Case OnInternalTick
 				Return "OnInternalTick"
+			Case OnWorkdayBegins
+				Return "OnWorkdayBegins"
 			Default
 				Return "Unknown event"
 		End Select

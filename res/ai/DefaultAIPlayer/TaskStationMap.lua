@@ -17,7 +17,7 @@ end
 function TaskStationMap:getStrategicPriority()
 	--self:LogTrace("TaskStationMap:getStrategicPriority")
 	local player = getPlayer()
-	if player.hour > 17 or not player.onOwnFloor then
+	if not IsNotTooLateToday(player.hour, 17) or not player.onOwnFloor then
 		return 0.0
 	end
 	return 1.0
@@ -108,7 +108,7 @@ function TaskStationMap:BeforeBudgetSetup()
 		self.BudgetWeight = 8
 	end
 
-	if self.maxReceiverIncrease ~=nil and (self.maxReceiverIncrease < 0 or player.hour > 15)  then
+	if self.maxReceiverIncrease ~=nil and (self.maxReceiverIncrease < 0 or not IsNotTooLateToday(player.hour, 15))  then
 		self.BudgetWeight = 0
 	end
 end
@@ -489,7 +489,7 @@ function JobBuyStation:Prepare(pParams)
 	end
 
 	local hour = player.hour
-	if hour > 17 then
+	if not IsNotTooLateToday(hour, 17) then
 		self:LogDebug(" Cancel ... no buying if too little of the day is left: ".. hour)
 		self:SetCancel()
 	end

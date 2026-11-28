@@ -141,8 +141,13 @@ function TaskSchedule:GetNextJobInTargetRoom()
 		end
 		--set number of hours to Plan based on index
 		self.AdScheduleJob.hoursToPlan = 3
-		if (self.adScheduleJobIndex == 1 and self.Player.hour < 16) then
-			self.AdScheduleJob.hoursToPlan = 15
+		if (self.adScheduleJobIndex == 1) then
+			if IsClassicMode() then
+				-- classic: the whole evening (24h: daytime only)
+				self.AdScheduleJob.hoursToPlan = GetEveningSlotCount()
+			elseif self.Player.hour < 16 then
+				self.AdScheduleJob.hoursToPlan = 15
+			end
 		end
 		return self.AdScheduleJob
 	elseif (self.ProgrammeScheduleJob.Status ~= JOB_STATUS_DONE) then
@@ -195,19 +200,29 @@ end
 --TODO review and optimize usage later
 function TaskSchedule:BackupPlan(slotType, day)
 	local slots = {}
-	for i=0, 23 do
-		local fixedDay, fixedHour = FixDayAndHour(day, i)
+	-- slots are stored by hour (0-23)
+	local planSlots = {}
+	if IsClassicMode() then
+		-- the upcoming evening (it continues after midnight)
+		planSlots = GetUpcomingBroadcastSlots(day, getPlayer().hour, GetEveningSlotCount())
+	else
+		for i=0, 23 do
+			local fixedDay, fixedHour = FixDayAndHour(day, i)
+			table.insert(planSlots, {day = fixedDay, hour = fixedHour})
+		end
+	end
 
+	for _, slot in ipairs(planSlots) do
 		local currentBroadcastMaterial
 		if slotType == TVT.Constants.BroadcastMaterialType.ADVERTISEMENT then
-			currentBroadcastMaterial = MY.GetProgrammePlan().GetAdvertisement(fixedDay, fixedHour)
+			currentBroadcastMaterial = MY.GetProgrammePlan().GetAdvertisement(slot.day, slot.hour)
 		elseif slotType == TVT.Constants.BroadcastMaterialType.PROGRAMME then
-			currentBroadcastMaterial = MY.GetProgrammePlan().GetProgramme(fixedDay, fixedHour)
+			currentBroadcastMaterial = MY.GetProgrammePlan().GetProgramme(slot.day, slot.hour)
 		end
 		if currentBroadcastMaterial then
-			slots[i] = currentBroadcastMaterial
+			slots[slot.hour] = currentBroadcastMaterial
 		else
-			slots[i] = nil
+			slots[slot.hour] = nil
 		end
 	end
 	return slots
@@ -611,6 +626,8 @@ function TaskSchedule:FilterProgrammeLicencesByBroadcastableState(luaLicenceList
 			if ( luaLicence.exceedingBroadcastLimit == 1 ) then addIt = false; end
 			-- ignore programme licences not allowed for that time
 			if ( luaLicence.licence.CanStartBroadcastAtTime(TVT.Constants.BroadcastMaterialType.PROGRAMME, fixedDay, fixedHour) ~= 1 ) then addIt = false; end
+			-- classic mode: all blocks have to end before the broadcast window closes
+			if ( TVT.Rules.AreBlocksInBroadcastWindow(fixedHour, luaLicence.blocks) ~= 1 ) then addIt = false; end
 			-- skip xrated programme during daytime
 			if (luaLicence.xrated == 1) and (fixedHour < 22 and fixedHour + luaLicence.blocks > 5) then addIt = false; end
 			-- skip forbidden IDs
@@ -1694,21 +1711,23 @@ function JobAdSchedule:Tick()
 	local currentDay = TVT.GetDay()
 	local currentHour = getPlayer().hour
 	local planSlots = 3
-	local planHours = self.hoursToPlan
+	-- only broadcast hours (classic mode: evening window) are planned
+	local planHours = math.min(self.hoursToPlan, GetEveningSlotCount())
+	local broadcastSlots = GetUpcomingBroadcastSlots(currentDay, currentHour, planHours)
 --TODO plan advertisement less far
 --	if self.planRunsLeft > 0 then
 		-- Add planRunsLeft checks
 
 		if self.plannedHours < planHours then
 			for i=1, planSlots do
-				local fixedDay, fixedHour = FixDayAndHour(currentDay, currentHour + self.plannedHours)
+				local slot = broadcastSlots[self.plannedHours + 1]
 
 				-- skip current hour if ad already started
-				if fixedHour == currentHour and getPlayer().minute >= 55 then
+				if slot == nil or (slot.hour == currentHour and getPlayer().minute >= 55) then
 					--
 				else
-					if TVT.of_IsModifyableProgrammePlanSlot(TVT.Constants.BroadcastMaterialType.ADVERTISEMENT, fixedDay, fixedHour) == TVT.RESULT_OK then
-						self:HandleSlot(fixedDay, fixedHour)
+					if TVT.of_IsModifyableProgrammePlanSlot(TVT.Constants.BroadcastMaterialType.ADVERTISEMENT, slot.day, slot.hour) == TVT.RESULT_OK then
+						self:HandleSlot(slot.day, slot.hour)
 					end
 				end
 
@@ -2182,7 +2201,9 @@ function JobProgrammeSchedule:Tick()
 	local currentHour = player.hour
 
 	local planSlots = 3
-	local planHours = self.hoursToPlan
+	-- only broadcast hours (classic mode: evening window) are planned
+	local planHours = math.min(self.hoursToPlan, GetEveningSlotCount())
+	local broadcastSlots = GetUpcomingBroadcastSlots(currentDay, currentHour, planHours)
 
 	--programmes
 	--==========
@@ -2190,7 +2211,8 @@ function JobProgrammeSchedule:Tick()
 		-- plan/optimize up to x slots per tick
 		for i=1, planSlots do
 			if self.plannedHours < planHours then
-				local fixedDay, fixedHour = FixDayAndHour(currentDay, currentHour + self.plannedHours)
+				local slot = broadcastSlots[self.plannedHours + 1]
+				local fixedDay, fixedHour = slot.day, slot.hour
 
 				-- skip current hour if already started or about to start
 				if fixedHour == currentHour and player.minute >= 4 then
@@ -2225,7 +2247,19 @@ function JobProgrammeSchedule:Tick()
 		if self.plannedHours >= planHours then
 			-- still outages left? repeat process, if possible
 			if self.plannedHours > 0 then
-				local usedSlotsCount = self.Task:GetBroadcastTypeCount(TVT.Constants.BroadcastMaterialType.PROGRAMME, nil, currentDay, currentHour, planHours)
+				local usedSlotsCount
+				if IsClassicMode() then
+					-- slots outside the broadcast window are no outages
+					usedSlotsCount = 0
+					local myProgrammePlan = MY.GetProgrammePlan()
+					for _, slot in ipairs(broadcastSlots) do
+						if myProgrammePlan.GetProgramme(slot.day, slot.hour) ~= nil then
+							usedSlotsCount = usedSlotsCount + 1
+						end
+					end
+				else
+					usedSlotsCount = self.Task:GetBroadcastTypeCount(TVT.Constants.BroadcastMaterialType.PROGRAMME, nil, currentDay, currentHour, planHours)
+				end
 
 				-- finished, no empty slot left
 				if usedSlotsCount >= planHours then

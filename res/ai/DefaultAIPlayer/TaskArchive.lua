@@ -22,7 +22,7 @@ end
 function TaskArchive:getStrategicPriority()
 	self:LogTrace("TaskArchive:getStrategicPriority")
 	local player = getPlayer()
-	if player.hour > 17 or not player.onOwnFloor then
+	if not IsNotTooLateToday(player.hour, 17) or not player.onOwnFloor then
 		return 0.0
 	end
 	return 1.0
