@@ -18,11 +18,21 @@ sample (players of one game are not independent). The table shows the
 mean over games with a 95 % confidence interval (Student t). When exactly
 two groups meet in every game, their paired per-game difference is
 printed too - that is the number to judge "A is stronger than B".
+
+Invalid runs are left out and counted in the output. Rule: a run counts
+only if it ended normally (exit code 0, no timeout) and reached its target
+day - a crashed or hung run is dropped completely, even if its CSV covers
+the evaluated day (a crash may come from the AI's own state, so its early
+days are not trusted either). The validity comes from runs.csv next to the
+CSV (written by run_series.ps1; older files without a "valid" column:
+exitCode 0 and timedOut 0). In addition a game is skipped at a day for
+which it has fewer than 4 player rows.
 """
 
 import argparse
 import csv
 import math
+import os
 import sys
 from collections import defaultdict
 
@@ -35,6 +45,7 @@ WEIGHTS = {
     "bettyLove": 0.15,
 }
 BANKRUPTCY_PENALTY = 1.0
+PLAYERS = 4
 
 # two-sided 95 % quantiles of Student's t distribution
 T_975 = {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365,
@@ -94,14 +105,45 @@ def game_scores(rows):
     return scores
 
 
+def run_validity(runs_csv):
+    """runs.csv of run_series.ps1 -> {run: (valid, reason)}; {} if missing"""
+    if not os.path.exists(runs_csv):
+        return {}
+    result = {}
+    with open(runs_csv, newline="", encoding="utf-8-sig") as f:
+        for r in csv.DictReader(f):
+            if r.get("valid") not in (None, ""):
+                valid = r["valid"].strip() == "1"
+                reason = r.get("reason") or ""
+            else:
+                exit_code = (r.get("exitCode") or "").strip()
+                timed_out = (r.get("timedOut") or "0").strip() == "1"
+                valid = exit_code == "0" and not timed_out
+                reason = "timeout" if timed_out else f"exit {exit_code or '?'}"
+            # a later line for the same run (re-run) wins
+            result[r["run"].strip()] = (valid, "" if valid else reason)
+    return result
+
+
 def load(files):
+    """rows of all files without the runs that runs.csv (next to each file)
+    marks invalid. Returns rows and the excluded runs (file, run, reason)."""
     rows = []
+    excluded = []
     for index, path in enumerate(files):
+        runs = run_validity(os.path.join(os.path.dirname(os.path.abspath(path)), "runs.csv"))
+        seen_invalid = set()
         with open(path, newline="", encoding="utf-8-sig") as f:
             for r in csv.DictReader(f):
+                valid, reason = runs.get(r["run"].strip(), (True, ""))
+                if not valid:
+                    if r["run"] not in seen_invalid:
+                        seen_invalid.add(r["run"])
+                        excluded.append((path, r["run"], reason))
+                    continue
                 r["_game"] = (index, r["run"])
                 rows.append(r)
-    return rows
+    return rows, excluded
 
 
 def evaluate(rows, day, group_keys):
@@ -110,6 +152,10 @@ def evaluate(rows, day, group_keys):
     for r in rows:
         if int(r["day"]) == day:
             games[r["_game"]].append(r)
+    # games without all players at this day are not comparable
+    incomplete = sorted(g for g, grows in games.items() if len(grows) != PLAYERS)
+    for g in incomplete:
+        del games[g]
 
     per_game = defaultdict(dict)  # group -> game -> mean score
     wins = defaultdict(int)
@@ -144,11 +190,14 @@ def evaluate(rows, day, group_keys):
             diffs = [per_game[a][game] - per_game[b][game] for game in common]
             mean, ci = mean_ci(diffs)
             paired = {"a": a, "b": b, "games": len(common), "mean": mean, "ci": ci}
-    return len(games), result, paired
+    return len(games), result, paired, incomplete
 
 
-def print_table(day, game_count, result, paired, group_keys):
+def print_table(day, game_count, result, paired, group_keys, incomplete=()):
     print(f"\n=== day {day}: {game_count} games ===")
+    if incomplete:
+        print(f"  skipped {len(incomplete)} games without {PLAYERS} player rows at this day: "
+              + ", ".join(f"run {g[1]}" for g in incomplete))
     if not result:
         print("  (no rows for this day)")
         return
@@ -202,13 +251,43 @@ def selftest():
 
     # grouping: per-game group means, wins and paired difference
     rows2 = [dict(r, _game=(0, "2"), run="2") for r in rows]
-    game_count, result, paired = evaluate(rows + rows2, 14, ["script"])
-    assert game_count == 2
+    game_count, result, paired, incomplete = evaluate(rows + rows2, 14, ["script"])
+    assert game_count == 2 and not incomplete
     a = result[("A",)]
     approx(a["mean"], (scores[0] + scores[2]) / 2)
     approx(a["ci"], 0)  # identical games -> no spread
     assert a["wins"] == 2 and a["games"] == 2 and a["players"] == 4
     approx(paired["mean"], (scores[0] + scores[2]) / 2 - (scores[1] + scores[3]) / 2)
+
+    # a game missing a player row at the day is skipped
+    game_count, result, paired, incomplete = evaluate(rows + rows2[:3], 14, ["script"])
+    assert game_count == 1 and incomplete == [(0, "2")]
+
+    # runs marked invalid in runs.csv are excluded (new and old runs.csv format)
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        data = os.path.join(tmp, "series.csv")
+        fields = ["run", "day", "player", "script", "skill", "styles", "bankruptcies"] + list(WEIGHTS)
+        with open(data, "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+            w.writeheader()
+            for run in ("1", "2", "3"):
+                for r in rows:
+                    w.writerow(dict(r, run=run))
+        runs = os.path.join(tmp, "runs.csv")
+        with open(runs, "w", encoding="utf-8") as f:
+            f.write("run,rotate,seed,exitCode,seconds,errorLines,timedOut,lastDay,valid,reason,config\n")
+            f.write("1,0,1,0,80,0,0,14,1,,a.xml\n")
+            f.write("2,0,1,-1073741819,40,3,0,6,0,exit -1073741819,b.xml\n")
+            f.write("3,0,1,,7200,0,1,9,0,timeout,c.xml\n")
+        loaded, excluded = load([data])
+        assert {r["run"] for r in loaded} == {"1"}
+        assert [(e[1], e[2]) for e in excluded] == [("2", "exit -1073741819"), ("3", "timeout")]
+        with open(runs, "w", encoding="utf-8") as f:
+            f.write("run,rotate,seed,exitCode,seconds,errorLines,timedOut,config\n")
+            f.write("1,0,1,0,80,0,0,a.xml\n2,0,1,-1073741819,40,3,0,b.xml\n3,0,1,,7200,0,1,c.xml\n")
+        loaded, excluded = load([data])
+        assert {r["run"] for r in loaded} == {"1"} and len(excluded) == 2
     print("selftest ok")
 
 
@@ -226,12 +305,15 @@ def main():
     if not args.csv:
         parser.error("no CSV given")
 
-    rows = load(args.csv)
+    rows, excluded = load(args.csv)
     group_keys = [k.strip() for k in args.group.split(",") if k.strip()]
     print(f"score = " + " + ".join(f"{w:.2f} z({k})" for k, w in WEIGHTS.items()) + " - 1 per bankruptcy")
+    print(f"excluded {len(excluded)} invalid runs (crash, timeout or incomplete; see runs.csv)")
+    for path, run, reason in excluded:
+        print(f"  {os.path.basename(path)} run {run}: {reason}")
     for day in [int(d) for d in args.days.split(",") if d.strip()]:
-        game_count, result, paired = evaluate(rows, day, group_keys)
-        print_table(day, game_count, result, paired, group_keys)
+        game_count, result, paired, incomplete = evaluate(rows, day, group_keys)
+        print_table(day, game_count, result, paired, group_keys, incomplete)
     return 0
 
 

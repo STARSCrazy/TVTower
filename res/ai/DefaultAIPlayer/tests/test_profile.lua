@@ -329,6 +329,10 @@ function Test_ForcedStylesFromBench()
 	LuaTest.AssertEquals(nil, (AIProfile.ParseForcedStyles("Nonsense/Image")), "unknown main")
 	LuaTest.AssertEquals(nil, (AIProfile.ParseForcedStyles(nil)), "nil")
 
+	-- the stubs below are restored at the end, also when an assert fails
+	local oldForced, oldSetString = TVT.GetForcedAIStyles, MY.SetAIStringData
+	local ok, err = pcall(function()
+
 	-- a new AI uses the forced styles and reports them via AIData
 	stubEngine(1, "hard", 12345)
 	TVT.GetForcedAIStyles = function() return "Specialist/Expander" end
@@ -347,4 +351,8 @@ function Test_ForcedStylesFromBench()
 	player = LuaTest.NewInstance(DefaultAIPlayer, { LogLevel = LOG_OFF })
 	player:initParameters()
 	LuaTest.AssertEquals(AIProfile.GetMainStyle(2, 12345), player.Personality.mainStyle, "game ID style")
+
+	end)
+	TVT.GetForcedAIStyles, MY.SetAIStringData = oldForced, oldSetString
+	if not ok then error(err, 0) end
 end

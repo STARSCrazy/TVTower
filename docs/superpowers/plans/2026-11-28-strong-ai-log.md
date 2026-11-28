@@ -121,4 +121,59 @@ Zwei Hänger dabei:
   bei beiden KIs, also bestehendes Verhalten.
 - Lua-Tests: 16 Läufe, 0 Fehler. BlitzMax-Tests: 109, davon 11 bekannte Fehlschläge.
 
+## 2026-11-28 – Task 4, Nachbesserung 1
+
+### Tempo: Standard gegen Maximum (gleicher Seed 4242, 3 Tage)
+
+Zwei Läufe von `configs/speed.xml`, Rohdaten `D:/AIPC/tvtower-aibench/speedcmp/`:
+
+| | langsam | schnell |
+|---|---|---|
+| Einstellung | Zeitfaktor 1000, 60 UPS, Zeichnen an (60 fps), minimiert | Zeitfaktor 24000, 1440 UPS, ohne Zeichnen |
+| Echtzeit | 272 s (≈ 87 s je Spieltag) | 17 s (≈ 3,6 s je Spieltag) |
+| Werbeverträge erfüllt nach 3 Tagen (P1–P4) | 20 / 24 / 22 / 28 = 94 | 23 / 20 / 28 / 22 = 93 |
+| geplatzt | 0 | 0 |
+| Ausfallstunden | 0 | 0 |
+| Lua-Fehler | 0 | 0 |
+| Spielminuten je Tag / KI-Ticks | 1559, 1440, 1440 / gleich (±1) | gleich |
+| Stunden mit Programm / mit Werbung (`hourlyCsv`, 74 Stunden × 4 Sender) | 296 / 296 | 296 / 296 |
+
+Die Partien laufen trotz gleichem Seed auseinander (die KI-Threads sind nicht
+deterministisch), deshalb unterscheiden sich die Einzelwerte. In keiner Kennzahl
+zeigt das hohe Tempo einen Schaden: jede Stunde läuft bei allen vier Sendern
+Programm und Werbung, Verträge werden in gleicher Zahl erfüllt, keiner platzt.
+
+Wichtig: Der Minutenzähler allein beweist nichts. Er zählt nur, dass jede
+Spielminute als Ereignis kam; ob die KI in dieser Zeit auch gehandelt hat
+(Programm geplant, Werbung gesendet, Verträge erfüllt), zeigen erst die
+Stundenzeilen und die Vertragszahlen.
+
+### Ungültige Läufe
+
+`run_series.ps1` und `evaluate.py` werten nur Läufe, die mit Exit-Code 0, ohne
+Timeout und bis zum Zieltag gelaufen sind. Abgestürzte oder hängende Läufe
+fallen ganz heraus, auch mit ihren Tagen vor dem Absturz (ein Absturz kann vom
+Zustand der KI kommen). Gezählt und angezeigt werden sie getrennt nach Absturz,
+Hänger, Timeout und unvollständig.
+
+### Absturz- und Hängeberichte
+
+Absturzbericht (immer an) und Hänge-Wächter (Bench, 60 s) einmal erzwungen
+(`D:/AIPC/tvtower-aibench/failtest/`): Absturz → `crash-*.dmp` (620 KB) +
+`.txt`, Exit 0xC0000005; Hänger der Hauptschleife, eines KI-Ereignisses und
+einer Lua-Endlosschleife → `hang-*.dmp/.txt`, Exit 0x48414E47. Bei der
+Lua-Schleife nennt der Bericht Datei, Zeile 6 und Funktion `spinForever`.
+Die Dumps sind gültige Minidumps (Kopf `MDMP`); der Release-Build hat keine
+Symbole, ein Debugger zeigt also nur `TVTower.exe+Offset`, keine BlitzMax-Namen
+(cdb/WinDbg sind nicht installiert, `addr2line` findet nichts).
+
+Gleich beim ersten Test kamen zwei echte Abstürze heraus, beide im Thread der
+Referenz-KI (Spieler 4) während `OnTick`:
+
+- einer beim Beenden, nachdem die Bench schon „quit" geschrieben hatte. Die
+  Bench stoppt die KI-Threads jetzt vor dem Beenden; danach trat es nicht mehr auf.
+- einer mitten in Tag 3 (Lesezugriff auf eine ungültige Adresse,
+  `TVTower.exe+0x7D1DC8`). Ursache offen; passt zu den ~3 Abstürzen in ~190
+  Läufen aus der Task-3-Bench.
+
 <!-- RESULTS -->

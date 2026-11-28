@@ -15,7 +15,23 @@
 
   Per run the error log (logfiles/log.app.error.txt of its instance) is
   copied to <OutDir>/logs/ and a line is appended to <OutDir>/runs.csv
-  (run, rotate, seed, exit code, real seconds, error lines, timeout).
+  (run, rotate, seed, exit code, real seconds, error lines, timeout, last
+  CSV day, valid, reason).
+
+  Invalid runs: a run is valid only if the game exited with code 0, did not
+  time out and its CSV reaches the target day. Crashed (e.g. access
+  violation), hung (timeout) or incomplete runs are not appended to the
+  series CSV - even if their CSV covers an earlier checkpoint day. Their
+  rows go to <series>.invalid.csv; evaluate.py also skips runs that
+  runs.csv marks invalid.
+
+  Crash and hang reports of the game (logfiles/crash-*.dmp/.txt,
+  hang-*.dmp/.txt, see source/game.crashreport.c) are moved to
+  <OutDir>/dumps/runNNN-<file>. Exit code 0x48414E47 means the game's hang
+  watchdog ended it ("hang"), any other non-zero code is a "crash".
+
+  Savegames (saveAtDays) are named <saveName>-runNNN-dayNNN, so parallel
+  runs never overwrite each other.
 
 .EXAMPLE
   pwsh tools/aibench/run_series.ps1 -Config tools/aibench/configs/ref-vs-ref.xml -Runs 8 -Days 14 -RotateSeats -Parallel 6
@@ -100,9 +116,20 @@ if ($SaveAtDays) { Set-BenchValue $base "saveAtDays" $SaveAtDays }
 $seriesCsv = Get-BenchValue $base "outCsv" ""
 if (-not $seriesCsv) { throw "The bench xml needs outCsv." }
 if (-not $OutDir) { $OutDir = Split-Path -Parent $seriesCsv }
-foreach ($sub in "configs", "logs", "csv", "instances") { New-Item -ItemType Directory -Force (Join-Path $OutDir $sub) | Out-Null }
+foreach ($sub in "configs", "logs", "csv", "instances", "dumps") { New-Item -ItemType Directory -Force (Join-Path $OutDir $sub) | Out-Null }
 $runsCsv = Join-Path $OutDir "runs.csv"
-if (-not (Test-Path $runsCsv)) { "run,rotate,seed,exitCode,seconds,errorLines,timedOut,config" | Out-File -Encoding utf8 $runsCsv }
+$runsHeader = "run,rotate,seed,exitCode,seconds,errorLines,timedOut,lastDay,valid,reason,config"
+if ((Test-Path $runsCsv) -and ((Get-Content $runsCsv -TotalCount 1) -ne $runsHeader)) {
+	# runs.csv of an older script version: keep it aside
+	Move-Item $runsCsv (Join-Path $OutDir ("runs.old-{0:yyyyMMdd-HHmmss}.csv" -f (Get-Date))) -Force
+}
+if (-not (Test-Path $runsCsv)) { $runsHeader | Out-File -Encoding utf8 $runsCsv }
+$invalidCsv = [IO.Path]::ChangeExtension($seriesCsv, ".invalid.csv")
+$targetDays = [int](Get-BenchValue $base "days" "28")
+$baseSaveName = Get-BenchValue $base "saveName" "phase"
+$invalidRuns = [System.Collections.Generic.List[string]]::new()
+$hangExitCode = 0x48414E47
+$failures = @{ crash = 0; hang = 0; timeout = 0; incomplete = 0 }
 
 $baseSeed = [int](Get-BenchValue $base "seed" "0")
 $Parallel = [math]::Max(1, $Parallel)
@@ -133,11 +160,17 @@ function Start-Run([int]$run, [int]$instance) {
 	Set-BenchValue $doc "seed" "$seed"
 	Set-BenchValue $doc "outCsv" ($runCsv -replace '\\', '/')
 	$runConfig = Join-Path $OutDir ("configs\run{0:D3}.xml" -f $run)
+	# own savegame names per run (parallel runs share saveDir)
+	Set-BenchValue $doc "saveName" ("{0}-run{1:D3}" -f $baseSaveName, $run)
+	# optional hourly CSV: one file per run next to the run CSV
+	if (Get-BenchValue $base "hourlyCsv" "") { Set-BenchValue $doc "hourlyCsv" (($runCsv -replace '\.csv$', '.hourly.csv') -replace '\\', '/') }
 	$doc.Save($runConfig)
 
 	$instanceDir = Join-Path $OutDir "instances\inst$instance"
 	$env:TVT_AI_BENCH = $runConfig
 	$process = Start-Process -FilePath (Join-Path $instanceDir $Exe) -WorkingDirectory $instanceDir -WindowStyle Minimized -PassThru
+	# keep the process handle open, else ExitCode may be empty after exit
+	[void]$process.Handle
 	Remove-Item Env:\TVT_AI_BENCH
 	Write-Host ("[{0:HH:mm:ss}] run {1} started (instance {2}, rotate {3}, seed {4})" -f (Get-Date), $run, $instance, $rotate, $seed)
 	return @{ Run = $run; Rotate = $rotate; Seed = $seed; Process = $process; Watch = [Diagnostics.Stopwatch]::StartNew();
@@ -154,9 +187,32 @@ function Complete-Run($job, [int]$timedOut) {
 		# without the log headers ("App Log v2.0")
 		$errorLines = @(Get-Content $copy | Where-Object { $_.Trim() -and $_ -notlike "App Log*" }).Count
 	}
-	Add-RunCsv $job.Csv $seriesCsv
-	"$($job.Run),$($job.Rotate),$($job.Seed),$($job.Process.ExitCode),$seconds,$errorLines,$timedOut,$($job.Config)" | Out-File -Append -Encoding utf8 $runsCsv
-	Write-Host ("[{0:HH:mm:ss}] run {1} done: {2} s, exit {3}, error lines {4}{5}" -f (Get-Date), $job.Run, $seconds, $job.Process.ExitCode, $errorLines, $(if ($timedOut) { ", TIMEOUT" } else { "" }))
+	# crash/hang reports of this run
+	$reports = @(Get-ChildItem (Join-Path $job.InstanceDir "logfiles") -File -ErrorAction SilentlyContinue |
+		Where-Object { $_.Name -match '^(crash|hang)-' })
+	foreach ($file in $reports) {
+		Move-Item $file.FullName (Join-Path $OutDir ("dumps\run{0:D3}-{1}" -f $job.Run, $file.Name)) -Force
+	}
+	$exitCode = $job.Process.ExitCode
+	$lastDay = 0
+	if (Test-Path $job.Csv) {
+		foreach ($row in (Import-Csv $job.Csv)) { $lastDay = [math]::Max($lastDay, [int]$row.day) }
+	}
+	$reason = ""
+	if ($timedOut) { $reason = "timeout"; $failures.timeout++ }
+	elseif ($exitCode -eq $hangExitCode) { $reason = "hang"; $failures.hang++ }
+	elseif ($null -eq $exitCode -or $exitCode -ne 0) { $reason = ("crash (exit 0x{0:X8})" -f [int]$exitCode); $failures.crash++ }
+	elseif ($lastDay -lt $targetDays) { $reason = "incomplete (day $lastDay of $targetDays)"; $failures.incomplete++ }
+	if ($reason -and $reports.Count -gt 0) { $reason += " [reports: $($reports.Count) files in dumps/]" }
+	$valid = [int]($reason -eq "")
+	if ($valid) {
+		Add-RunCsv $job.Csv $seriesCsv
+	} else {
+		Add-RunCsv $job.Csv $invalidCsv
+		$invalidRuns.Add("run $($job.Run): $reason")
+	}
+	"$($job.Run),$($job.Rotate),$($job.Seed),$exitCode,$seconds,$errorLines,$timedOut,$lastDay,$valid,$reason,$($job.Config)" | Out-File -Append -Encoding utf8 $runsCsv
+	Write-Host ("[{0:HH:mm:ss}] run {1} done: {2} s, exit {3}, error lines {4}, last day {5}{6}" -f (Get-Date), $job.Run, $seconds, $exitCode, $errorLines, $lastDay, $(if ($valid) { "" } else { ", INVALID ($reason)" }))
 }
 
 while ($pending.Count -gt 0 -or $active.Count -gt 0) {
@@ -180,4 +236,6 @@ while ($pending.Count -gt 0 -or $active.Count -gt 0) {
 		$freeInstances.Enqueue($instance)
 	}
 }
-Write-Host ("[{0:HH:mm:ss}] series done: {1} runs in {2:N0} s, CSV {3}" -f (Get-Date), $Runs, $seriesWatch.Elapsed.TotalSeconds, $seriesCsv)
+Write-Host ("[{0:HH:mm:ss}] series done: {1} runs in {2:N0} s, {3} valid, {4} invalid, CSV {5}" -f (Get-Date), $Runs, $seriesWatch.Elapsed.TotalSeconds, ($Runs - $invalidRuns.Count), $invalidRuns.Count, $seriesCsv)
+Write-Host ("  crashes {0}, hangs {1}, timeouts {2}, incomplete {3}" -f $failures.crash, $failures.hang, $failures.timeout, $failures.incomplete)
+foreach ($line in $invalidRuns) { Write-Host "  invalid (not in the series CSV): $line" }
