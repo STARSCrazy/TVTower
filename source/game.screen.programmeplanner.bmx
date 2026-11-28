@@ -1753,6 +1753,8 @@ endrem
 		'sort by days left (most urgent first)
 		Local contracts:TAdContract[]
 		For Local contract:TAdContract = EachIn collection.GetAdContracts()
+			'expired before the shown evening
+			If contract.GetDaysLeft(eveningDay) < 0 Then Continue
 			contracts :+ [contract]
 		Next
 		For Local i:Int = 1 Until contracts.length

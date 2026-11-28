@@ -1010,3 +1010,124 @@ Type TRecordingAI Extends TAiBase
 	Method CallOnInit() override
 	End Method
 End Type
+
+
+'classic: ad contracts end with the evening (broadcast end)
+Type ClassicModeBalanceTest Extends TTest
+	Field oldTimeGone:Long
+	Field collection:TPlayerProgrammeCollection
+
+	Method InitTest() { before }
+		GameRules.Reset()
+		TTestKit.SetGame()
+		TTestKit.SetPlayer()
+		collection = New TPlayerProgrammeCollection.Create(1)
+		oldTimeGone = GetWorldTime().GetTimeGone()
+	End Method
+
+	Method ExitTest() { after }
+		GetWorldTime().SetTimeGone(oldTimeGone)
+		GetPlayerProgrammeCollectionCollection().Set(1, Null)
+		GetPlayerCollection().Set(1, Null)
+		GameRules.Reset()
+		TTestKit.RemoveGame()
+	End Method
+
+	Method SetClassic()
+		GameRules.broadcastMode = TGameRules.BROADCASTMODE_CLASSIC
+	End Method
+
+	Method GetTime:Long(day:Int, hour:Int, minute:Int)
+		Return GetWorldTime().GetTimeGoneForGameTime(0, day, hour, minute)
+	End Method
+
+	Method SetTime(day:Int, hour:Int, minute:Int)
+		GetWorldTime().SetTimeGone(GetTime(day, hour, minute))
+	End Method
+
+	Method CrContract:TAdContract(daysToFinish:Int, spotCount:Int)
+		Local base:TAdContractBase = New TAdContractBase
+		base.title = New TLocalizedString.Set("ad")
+		base.description = New TLocalizedString.Set("ad")
+		base.daysToFinish = daysToFinish
+		base.spotCount = spotCount
+		Return New TAdContract.Create(base)
+	End Method
+
+	'contract signed by player 1 (fixed prices, no price calculation)
+	Method CrSignedContract:TAdContract(daySigned:Int, daysToFinish:Int, spotCount:Int)
+		Local contract:TAdContract = CrContract(daysToFinish, spotCount)
+		contract.owner = 1
+		contract.daySigned = daySigned
+		contract.profit = 1000
+		contract.penalty = 500
+		collection.adContracts.AddLast(contract)
+		Return contract
+	End Method
+
+	'classic: the last day of a contract is an evening, it ends with the
+	'broadcast end (01:00 of the next calendar day)
+	Method TestClassicDaysLeftCountEvenings() { test }
+		SetClassic()
+		Local contract:TAdContract = CrSignedContract(1, 2, 1)
+		SetTime(3, 20, 0)
+		assertEqualsI(0, contract.GetDaysLeft(), "last evening")
+		SetTime(4, 0, 30)
+		assertEqualsI(0, contract.GetDaysLeft(), "0:30 still belongs to the last evening")
+		SetTime(4, 1, 0)
+		assertEqualsI(-1, contract.GetDaysLeft(), "after broadcast end")
+		assertEqualsI(0, contract.GetDaysLeft(3), "evening day given explicitly")
+		assertEqualsL(GetTime(4, 1, 0), contract.GetEndTime(), "ends with the broadcast end")
+	End Method
+
+	Method TestClassicSpotAtMidnightCounts() { test }
+		SetClassic()
+		Local contract:TAdContract = CrSignedContract(1, 2, 1)
+
+		'midnight of the last evening: no penalty yet
+		SetTime(4, 0, 0)
+		GetGame().ComputeDueContractPenalties(GetTime(4, 0, 0))
+		assertFalse(contract.IsFailed(), "not failed at midnight")
+		assertTrue(collection.adContracts.Contains(contract), "still signed at midnight")
+
+		'the 0:00 slot broadcasts the last spot
+		contract.spotsSent = 1
+		assertTrue(contract.CanComplete(), "completed by the 0:00 spot")
+		contract.Finish(GetTime(4, 0, 55))
+		collection.RemoveAdContract(contract)
+
+		SetTime(4, 1, 0)
+		GetGame().ComputeDueContractPenalties(GetTime(4, 1, 0))
+		assertFalse(contract.IsFailed(), "fulfilled, no penalty")
+		assertTrue(contract.IsCompleted(), "completed")
+	End Method
+
+	Method TestClassicPenaltyAtBroadcastEnd() { test }
+		SetClassic()
+		Local contract:TAdContract = CrSignedContract(1, 2, 1)
+
+		SetTime(4, 0, 0)
+		GetGame().ComputeDueContractPenalties(GetTime(4, 0, 0))
+		assertFalse(contract.IsFailed(), "no penalty at midnight")
+
+		SetTime(4, 1, 0)
+		GetGame().ComputeDueContractPenalties(GetTime(4, 1, 0))
+		assertTrue(contract.IsFailed(), "penalty at broadcast end")
+		assertFalse(collection.adContracts.Contains(contract), "removed")
+		assertEqualsL(GetTime(4, 1, 0), contract.stateTime, "failed at 01:00")
+	End Method
+
+	Method Test24hPenaltyAtMidnight() { test }
+		Local contract:TAdContract = CrSignedContract(1, 2, 1)
+
+		SetTime(3, 23, 0)
+		GetGame().ComputeDueContractPenalties(GetTime(3, 23, 0))
+		assertFalse(contract.IsFailed(), "no check at 23:00")
+
+		SetTime(4, 0, 0)
+		GetGame().ComputeDueContractPenalties(GetTime(4, 0, 0))
+		assertTrue(contract.IsFailed(), "penalty at midnight")
+		assertFalse(collection.adContracts.Contains(contract), "removed")
+		assertEqualsL(GetTime(4, 0, 0), contract.GetEndTime(), "24h end time")
+	End Method
+End Type

@@ -23,6 +23,7 @@ AD_MIN_AUDIENCE       = Min. audiencia
 AD_TARGETGROUP        = grupo objetivo
 AD_SEND_TILL_TOLATE   = a finales de!!!
 AD_SEND_TILL_MIDNIGHT = Ultimo dia para emitir!!
+AD_SEND_TILL_CLOSEDOWN = Show by close-down!
 AD_SEND_TILL_TOMORROW = Mañana sera el ultimo dia para emitir!
 AD_STILL_X_DAYS       = todavia %1 dia
 

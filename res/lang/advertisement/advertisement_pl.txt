@@ -23,6 +23,7 @@ AD_MIN_AUDIENCE       = Min. wym. widownia
 AD_TARGETGROUP        = Grupa docelowa
 AD_SEND_TILL_TOLATE   = za późno!!!
 AD_SEND_TILL_MIDNIGHT = wykonaj do północy!!
+AD_SEND_TILL_CLOSEDOWN = Show by close-down!
 AD_SEND_TILL_TOMORROW = wykonaj do jutra!
 AD_STILL_X_DAYS       = ciągle %1 dni
 

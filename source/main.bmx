@@ -7204,6 +7204,13 @@ endrem
 		'=== UPDATE WORLD / WEATHER AUDIENCE MODIFIERS ===
 		GetGame().UpdateBaseGameModifiers()
 
+		'=== EXPIRED AD CONTRACTS ===
+		'classic: contracts end with the broadcast of the evening (after
+		'midnight); midnight deadlines are handled in OnDay
+		If GetWorldTime().GetDayHour(time) <> 0
+			GetGame().ComputeDueContractPenalties(time)
+		EndIf
+
 		'=== HANDLE EMPTY ROOMS ===
 		'let previous renter take back their rooms (if nobody wanted the
 		'studio after a specific waiting time)
@@ -7343,7 +7350,8 @@ endrem
 
 
 			'pay for contracts we did not fulfill
-			GetGame().ComputeContractPenalties(day)
+			'(24h: they end at midnight, classic: see OnHour)
+			GetGame().ComputeDueContractPenalties(time)
 			'first pay everything ...
 			GetGame().ComputeDailyCosts(day)
 			'then earn... (avoid wrong balance interest)

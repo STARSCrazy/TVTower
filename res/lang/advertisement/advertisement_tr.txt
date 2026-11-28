@@ -23,6 +23,7 @@ AD_MIN_AUDIENCE       = En Az İzleyici
 AD_TARGETGROUP        = Hedef Grup
 AD_SEND_TILL_TOLATE   = çok geç!!!
 AD_SEND_TILL_MIDNIGHT = Geceyarısına kadar yayınlanmalı !!
+AD_SEND_TILL_CLOSEDOWN = Show by close-down!
 AD_SEND_TILL_TOMORROW = Yarın Akşama kadar yayınlanmalı!
 AD_STILL_X_DAYS       = halen %1 gününüz var
 

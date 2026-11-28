@@ -1930,8 +1930,23 @@ endrem
 	End Method
 
 
+	'computes penalties for expired ad-contracts if "time" is their
+	'deadline (24h: midnight, classic: broadcast end of the evening)
+	Method ComputeDueContractPenalties:Int(time:Long)
+		If GetWorldTime().GetDayHour(time) <> GameRules.GetAdContractDeadlineHour() Then Return False
+
+		ComputeContractPenalties(GetWorldTime().GetDay(time), time)
+		Return True
+	End Method
+
+
 	'computes penalties for expired ad-contracts
-	Method ComputeContractPenalties(day:Int)
+	'time: moment of the check (default: midnight of "day")
+	Method ComputeContractPenalties(day:Int, time:Long = -1)
+		If time < 0 Then time = GetWorldTime().GetTimeGoneForGameTime(0, day, 0, 0)
+		'classic: hours after midnight still belong to the evening before
+		Local currentDay:Int = GameRules.GetEveningDay(day, GetWorldTime().GetDayHour(time))
+
 		Local obsoleteContracts:TAdContract[]
 		'add all obsolete contracts to an array to avoid concurrent
 		'modification
@@ -1940,9 +1955,9 @@ endrem
 				If Not contract Then Continue
 
 				'0 days = "today", -1 days = ended
-				If contract.GetDaysLeft() < 0
+				If contract.GetDaysLeft(currentDay) < 0
 					'inform contract
-					contract.Fail(GetWorldTime().GetTimeGoneForGameTime(0, day, 0, 0))
+					contract.Fail(time)
 
 					obsoleteContracts :+ [contract]
 				EndIf

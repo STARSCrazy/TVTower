@@ -1393,22 +1393,23 @@ Type TAdContract Extends TBroadcastMaterialSource {_exposeToLua="selected"}
 
 
 	'days left for sending all contracts from today
+	'(0 = today is the last day, classic: the evening is the "day")
 	Method GetDaysLeft:Int(currentDay:Int = -1) {_exposeToLua}
 		If daySigned < 0
-			Return base.daysToFinish
+			Return GetDaysToFinish()
 		Else
-			If currentDay < 0 Then currentDay = GetWorldTime().GetDay()
-			Return ( base.daysToFinish - (currentDay - daySigned) )
+			If currentDay < 0 Then currentDay = GameRules.GetEveningDay(GetWorldTime().GetDay(), GetWorldTime().GetDayHour())
+			Return ( GetDaysToFinish() - (currentDay - daySigned) )
 		EndIf
 	End Method
 
 
+	'24h: midnight after the last day
+	'classic: broadcast end of the last evening
 	Method GetEndTime:Long() {_exposeToLua}
-		If daySigned < 0
-			Return GetWorldTime().GetTimeGoneForGameTime(0, GetWorldTime().GetDay() + base.daysToFinish + 1, 0,0)
-		Else
-			Return GetWorldTime().GetTimeGoneForGameTime(0, daySigned + base.daysToFinish + 1, 0,0)
-		EndIf
+		Local startDay:Int = daySigned
+		If daySigned < 0 Then startDay = GetWorldTime().GetDay()
+		Return GetWorldTime().GetTimeGoneForGameTime(0, startDay + GetDaysToFinish() + 1, GameRules.GetAdContractDeadlineHour(), 0)
 	End Method
 
 
@@ -1496,6 +1497,13 @@ Type TAdContract Extends TBroadcastMaterialSource {_exposeToLua="selected"}
 	Method GetDaysToFinish:Int() {_exposeToLua}
 		Return base.daysToFinish
 	End Method
+
+
+	'locale key of the hint shown on the last day of a contract
+	Function GetLastDayHintKey:String()
+		If GameRules.IsClassicMode() Then Return "AD_SEND_TILL_CLOSEDOWN"
+		Return "AD_SEND_TILL_MIDNIGHT"
+	End Function
 
 
 	Method GetMinImage:Float() {_exposeToLua}
@@ -1929,7 +1937,7 @@ Type TAdContract Extends TBroadcastMaterialSource {_exposeToLua="selected"}
 		ElseIf daysLeft <= 1
 			Select daysLeft
 				Case 1	skin.RenderMessage(contentX+5, contentY, contentW - 9, -1, getLocale("AD_SEND_TILL_TOMORROW"), "warning", EDatasheetColorStyle.Warning, skin.fontNormal, ALIGN_CENTER_CENTER)
-				Case 0	skin.RenderMessage(contentX+5, contentY, contentW - 9, -1, getLocale("AD_SEND_TILL_MIDNIGHT"), "warning", EDatasheetColorStyle.Warning, skin.fontNormal, ALIGN_CENTER_CENTER)
+				Case 0	skin.RenderMessage(contentX+5, contentY, contentW - 9, -1, getLocale(GetLastDayHintKey()), "warning", EDatasheetColorStyle.Warning, skin.fontNormal, ALIGN_CENTER_CENTER)
 				Default skin.RenderMessage(contentX+5, contentY, contentW - 9, -1, GetLocale("ADCONTRACT_FAILED"), "warning", EDatasheetColorStyle.Bad, skin.fontNormal, ALIGN_CENTER_CENTER)
 			EndSelect
 			contentY :+ msgH

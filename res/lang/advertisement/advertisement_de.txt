@@ -23,6 +23,7 @@ AD_MIN_AUDIENCE       = Mindestz.
 AD_TARGETGROUP        = Zielgruppe
 AD_SEND_TILL_TOLATE   = zu spät!!!
 AD_SEND_TILL_MIDNIGHT = bis Mitternacht senden!!
+AD_SEND_TILL_CLOSEDOWN = bis Sendeschluss senden!!
 AD_SEND_TILL_TOMORROW = bis Morgen senden!
 AD_STILL_X_DAYS       = noch %1 Tage
 

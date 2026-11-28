@@ -247,6 +247,14 @@ Type TGameRules {_exposeToLua}
 	End Method
 
 
+	'hour of the day at which ad contracts of a day/evening expire:
+	'24h: midnight - classic: when the broadcast of the evening ends
+	Method GetAdContractDeadlineHour:Int()
+		If Not IsClassicMode() Then Return 0
+		Return broadcastEndHour
+	End Method
+
+
 	Method AssignFromData:int(data:TData)
 		if not data then return False
 

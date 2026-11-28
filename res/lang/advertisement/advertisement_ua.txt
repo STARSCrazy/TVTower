@@ -23,6 +23,7 @@ AD_MIN_AUDIENCE       = Мін. аудиторія
 AD_TARGETGROUP        = Цільова група
 AD_SEND_TILL_TOLATE   = Запізно!
 AD_SEND_TILL_MIDNIGHT = Показати до півночі!
+AD_SEND_TILL_CLOSEDOWN = Show by close-down!
 AD_SEND_TILL_TOMORROW = Показати до кінця завтрашнього дня!
 AD_STILL_X_DAYS       = ще %1 днів
 
