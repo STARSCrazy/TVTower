@@ -316,3 +316,42 @@ an Tag 28, Primetime 0,242 zu 0,258.
 allem die Programmplanung über mehr Lizenzen, Serienfolgen zählen mit. Die
 Abschlussserien für den Endstand (gegen Referenz, hard gegen normal, klassisch)
 wurden wegen Speichermangels abgebrochen und fehlen noch.
+
+### Task 6, Korrekturrunde 1
+
+Vor der Korrektur (954114c8, 24 × 28 gegen Task 5): −0,526 ± 0,275 an Tag 14
+(signifikant), −0,210 ± 0,280 an Tag 28. `aiTickMs` lag an Tag 28 bei +56 %, der
+Bestand bei bis zu 178 Lizenzen inklusive Folgen.
+
+Korrekturen:
+- **Auktionen.** Die Auktionen werden neu bewertet, wenn ein Kauf beim Händler
+  die Bewertungen verworfen hat.
+- **Verkauf.** `SellWorth` rechnet wie der Kauf mit dem Gewinn gegenüber dem,
+  was die Slotklasse ohne die Lizenz füllt.
+- **Konkurrenz durch den Bestand.** Nach `planDays` ersetzt eine neue Lizenz
+  eine durchschnittliche eigene, nicht die schwächste. Je Klasse und Tag gibt es
+  nur `hours` Plätze.
+- **Mindestbestand und Verkaufstempo.** Der Mindestbestand zählt jetzt alle
+  Lizenzen im Archiv. Bis zu 4 Verkäufe dürfen offen sein.
+
+Abschlussserien (63525f99, 6 parallel):
+
+| Serie | Tag 14 | Tag 28 |
+|---|---|---|
+| gegen Task 5, 24 × 28 | −0,059 ± 0,412 | +0,129 ± 0,394 |
+| gegen Referenz, 24 × 28 | −0,288 ± 0,276, signifikant | −0,199 ± 0,264 |
+| hard gegen normal, 24 × 14 | −0,324 ± 0,274, signifikant | – |
+| klassisch, 5 × 14 | +0,250 ± 0,644 | – |
+
+Vermögen gegen Task 5: 5,69 zu 4,00 Mio. an Tag 28.
+
+`aiTickMs` an Tag 28:
+
+| Vergleich | Zweig | Gegner | Mehr |
+|---|---|---|---|
+| gegen Task 5 | 0,454 | 0,373 | +22 % |
+| gegen Referenz | 0,488 | 0,381 | +28 % |
+
+Bestand an Tag 28: 114 zu 101 Lizenzen inklusive Folgen.
+
+Offen sind hard gegen normal und das Ziel von +20 % Rechenzeit.
