@@ -2,6 +2,7 @@ SuperStrict
 Import "Dig/base.util.math.bmx"
 Import "game.gameobject.bmx"
 Import "game.gameconstants.bmx"
+Import "game.gamerules.bmx"
 Import "game.modifier.base.bmx"
 Import "game.gameinformation.base.bmx"
 Import "Dig/base.framework.entity.spriteentity.bmx" 'for sprite cache
@@ -319,6 +320,20 @@ Type TBroadcastMaterialSource Extends TBroadcastMaterialSourceBase {_exposeToLua
 
 	Method CanStartBroadcastAtTime:int(broadcastType:int, day:int, hour:int) {_exposeToLua}
 		Return True
+	End Method
+
+
+	'classic mode: is there at least one broadcast hour in which this
+	'source may be started (respecting its time slot limits)?
+	'24h mode: always true
+	Method IsBroadcastableInWindow:Int() {_exposeToLua}
+		If Not GameRules.IsClassicMode() Then Return True
+		If Not HasBroadcastTimeSlot() Then Return True
+
+		For Local hour:Int = EachIn GameRules.GetEveningHours()
+			If CanStartBroadcastAtTimeSlot(TVTBroadcastMaterialType.PROGRAMME, 0, hour) Then Return True
+		Next
+		Return False
 	End Method
 
 

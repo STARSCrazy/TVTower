@@ -435,3 +435,72 @@ Type ClassicModePlannerTest Extends TTest
 		assertFalse(TScreenHandler_ProgrammePlanner.IsShownOnPage(material, 4), "not programmed")
 	End Method
 End Type
+
+
+Type ClassicModeOfferTest Extends TTest
+	Method InitTest() { before }
+		GameRules.Reset()
+		TTestKit.SetGame()
+		TTestKit.SetPlayer()
+	End Method
+
+	Method ExitTest() { after }
+		GameRules.Reset()
+		TTestKit.RemoveGame()
+	End Method
+
+	Method SetClassic()
+		GameRules.broadcastMode = TGameRules.BROADCASTMODE_CLASSIC
+	End Method
+
+	Method CrLicence:TProgrammeLicence(slotStart:Int, slotEnd:Int)
+		Local licence:TProgrammeLicence = TTestKit.CrProgrammeLicence("offer", 1, TVTProgrammeLicenceType.SINGLE)
+		licence.broadcastTimeSlotStart = slotStart
+		licence.broadcastTimeSlotEnd = slotEnd
+		Return licence
+	End Method
+
+	Method CrLiveLicence:TProgrammeLicence(kickOffHour:Int)
+		Local licence:TProgrammeLicence = CrLicence(-1, -1)
+		licence.data.SetFlag(TVTProgrammeDataFlag.LIVE, True)
+		licence.data.releaseTime = GetWorldTime().GetTimeGoneForGameTime(1990, 5, kickOffHour, 0)
+		Return licence
+	End Method
+
+	Method CrScript:TScript(slotStart:Int, slotEnd:Int, blocks:Int = 1)
+		Local script:TScript = New TScript
+		script.blocks = blocks
+		script.broadcastTimeSlotStart = slotStart
+		script.broadcastTimeSlotEnd = slotEnd
+		Return script
+	End Method
+
+	Method TestLicenceSlots() { test }
+		SetClassic()
+		assertFalse(CrLicence(6, 10).IsBroadcastableInWindow(), "slot 6-10")
+		assertTrue(CrLicence(22, 2).IsBroadcastableInWindow(), "slot 22-2")
+		assertTrue(CrLicence(-1, -1).IsBroadcastableInWindow(), "no slot")
+		assertTrue(CrLicence(18, 23).IsBroadcastableInWindow(), "slot 18-23")
+		assertFalse(CrLicence(1, 17).IsBroadcastableInWindow(), "slot 1-17")
+	End Method
+
+	Method TestLiveKickOff() { test }
+		SetClassic()
+		assertFalse(CrLiveLicence(15).IsBroadcastableInWindow(), "kick off 15")
+		assertFalse(CrLiveLicence(14).IsBroadcastableInWindow(), "kick off 14")
+		assertTrue(CrLiveLicence(19).IsBroadcastableInWindow(), "kick off 19")
+	End Method
+
+	Method TestScriptSlots() { test }
+		SetClassic()
+		assertFalse(CrScript(6, 10).IsBroadcastableInWindow(), "slot 6-10")
+		assertTrue(CrScript(22, 2).IsBroadcastableInWindow(), "slot 22-2")
+		assertTrue(CrScript(-1, -1).IsBroadcastableInWindow(), "no slot")
+	End Method
+
+	Method Test24hAlwaysTrue() { test }
+		assertTrue(CrLicence(6, 10).IsBroadcastableInWindow(), "licence slot")
+		assertTrue(CrLiveLicence(15).IsBroadcastableInWindow(), "live")
+		assertTrue(CrScript(6, 10).IsBroadcastableInWindow(), "script slot")
+	End Method
+End Type

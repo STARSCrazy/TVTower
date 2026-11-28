@@ -1413,6 +1413,18 @@ Type TProgrammeLicence Extends TBroadcastMaterialSource {_exposeToLua="selected"
 
 
 
+	'classic mode: live programme needs its kick-off inside the window
+	Method IsBroadcastableInWindow:Int() {_exposeToLua}
+		If Not Super.IsBroadcastableInWindow() Then Return False
+		If Not GameRules.IsClassicMode() Then Return True
+
+		If data And data.IsLive() And Not data.IsAlwaysLive()
+			If Not GameRules.IsBroadcastHour( GetWorldTime().GetDayHour(data.GetReleaseTime()) ) Then Return False
+		EndIf
+		Return True
+	End Method
+
+
 	Method CanStartBroadcastAtTime:int(broadcastType:int, day:int, hour:int) {_exposeToLua}
 		'check timeslot limits (ignoring days!)
 		If not CanStartBroadcastAtTimeSlot(broadcastType, day, hour) then Return False

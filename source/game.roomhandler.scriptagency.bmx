@@ -734,13 +734,20 @@ Type RoomHandler_ScriptAgency extends TRoomHandler
 					ElseIf script.getTitle().contains("#")
 						GetScriptCollection().Remove(script)
 						script = Null
+					'classic mode: skip scripts which cannot be broadcast in the window
+					ElseIf Not script.IsBroadcastableInWindow()
+						script = Null
 					Else
 						Exit
 					Endif
 				Next
 				'if the prevention was not successful, simply fall back
 				'to using a random without additional requirements
-				If Not script Then script = GetScriptCollection().GetRandomAvailable(usedTemplateIDs)
+				If Not script
+					script = GetScriptCollection().GetRandomAvailable(usedTemplateIDs)
+					'classic mode: do not fall back to an unbroadcastable script
+					If script And Not script.IsBroadcastableInWindow() Then script = Null
+				EndIf
 
 				'add new script to slot
 				if script

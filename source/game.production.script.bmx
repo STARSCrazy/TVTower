@@ -1006,6 +1006,24 @@ Type TScript Extends TScriptBase {_exposeToLua="selected"}
 	End Method
 
 
+	'classic mode: is there at least one broadcast hour in which a
+	'programme produced from this script may be started?
+	'(mirrors TBroadcastMaterialSourceBase.CanStartBroadcastAtTimeSlot)
+	'24h mode: always true
+	Method IsBroadcastableInWindow:Int() {_exposeToLua}
+		If Not GameRules.IsClassicMode() Then Return True
+		If Not HasBroadcastTimeSlot() Then Return True
+
+		Local slotEnd:Int = broadcastTimeSlotEnd
+		If broadcastTimeSlotStart > slotEnd Then slotEnd :+ 24
+		For Local hour:Int = EachIn GameRules.GetEveningHours()
+			If hour < broadcastTimeSlotStart Then hour :+ 24
+			If hour >= broadcastTimeSlotStart And (hour + Max(1, blocks) - 1) < slotEnd Then Return True
+		Next
+		Return False
+	End Method
+
+
 	Method GetBlocks:Int() override {_exposeToLua}
 		Return blocks
 	End Method

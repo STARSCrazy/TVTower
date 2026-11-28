@@ -995,6 +995,8 @@ Type RoomHandler_MovieAgency Extends TRoomHandler
 		Local added:Int = 0
 		Local allowedErotic:Int = maxEroticCount
 		For Local p:TProgrammeLicence = EachIn list
+			'classic mode: skip offers which cannot be broadcast in the window
+			If Not p.IsBroadcastableInWindow() Then Continue
 			'IsAvailable() includes more than those flags and is potentially suppressed in filter
 			If p.HasBroadCastFlag(TVTBroadcastMaterialSourceFlag.NOT_AVAILABLE)
 				Continue
@@ -1668,6 +1670,18 @@ Type TAuctionProgrammeBlocks Extends TGameObject {_exposeToLua="selected"}
 	End Method
 
 
+	'classic mode: drop licences which cannot be broadcast in the window
+	Function FilterBroadcastable:TProgrammeLicence[](licences:TProgrammeLicence[])
+		If Not GameRules.IsClassicMode() Then Return licences
+
+		Local result:TProgrammeLicence[]
+		For Local l:TProgrammeLicence = EachIn licences
+			If l.IsBroadcastableInWindow() Then result :+ [l]
+		Next
+		Return result
+	End Function
+
+
 	'sets another licence into the slot
 	Method Refill:Int(programmeLicence:TProgrammeLicence=Null)
 		'if licence
@@ -1715,7 +1729,7 @@ Type TAuctionProgrammeBlocks Extends TGameObject {_exposeToLua="selected"}
 				filter.priceMin = 0
 
 				'fetch candidates
-				Local candidates:TProgrammeLicence[] = GetProgrammeLicenceCollection().GetByFilter(filter)
+				Local candidates:TProgrammeLicence[] = FilterBroadcastable(GetProgrammeLicenceCollection().GetByFilter(filter))
 				If candidates.length > 0
 					filter.priceMin = oldPriceMin
 					While Not licence And filter.priceMin >= 0
@@ -1733,7 +1747,8 @@ Type TAuctionProgrammeBlocks Extends TGameObject {_exposeToLua="selected"}
 			'print "   find new one"
 			Local filterGroup:TProgrammeLicenceFilterGroup = TProgrammeLicenceFilterGroup(RoomHandler_MovieAgency.GetInstance().filterAuction.Copy())
 			While Not licence And filterGroup.filters[0].priceMin >= 0
-				licence = GetProgrammeLicenceCollection().GetRandomByFilter(filterGroup)
+				Local candidates:TProgrammeLicence[] = FilterBroadcastable(GetProgrammeLicenceCollection().GetByFilter(filterGroup))
+				If candidates.length > 0 Then licence = GetProgrammeLicenceCollection().GetRandomByFilter(filterGroup, candidates)
 				'lower the requirements
 				If Not licence
 					filterGroup.filters[0].priceMin :- 5000
