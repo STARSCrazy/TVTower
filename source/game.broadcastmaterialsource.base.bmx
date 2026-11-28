@@ -328,9 +328,8 @@ Type TBroadcastMaterialSource Extends TBroadcastMaterialSourceBase {_exposeToLua
 	'24h mode: always true
 	Method IsBroadcastableInWindow:Int() {_exposeToLua}
 		If Not GameRules.IsClassicMode() Then Return True
-		If Not HasBroadcastTimeSlot() Then Return True
-
 		For Local hour:Int = EachIn GameRules.GetEveningHours()
+			If Not GameRules.AreBlocksInBroadcastWindow(hour, GetBlocks(TVTBroadcastMaterialType.PROGRAMME)) Then Continue
 			If CanStartBroadcastAtTimeSlot(TVTBroadcastMaterialType.PROGRAMME, 0, hour) Then Return True
 		Next
 		Return False

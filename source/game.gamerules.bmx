@@ -165,6 +165,15 @@ Type TGameRules {_exposeToLua}
 	End Method
 
 
+	'do all blocks of content starting at "hour" lie inside the broadcast window?
+	Method AreBlocksInBroadcastWindow:Int(hour:Int, blocks:Int)
+		For Local i:Int = 0 Until Max(1, blocks)
+			If Not IsBroadcastHour((hour + i) Mod 24) Then Return False
+		Next
+		Return True
+	End Method
+
+
 	Method IsWorkdayHour:Int(hour:Int)
 		If Not IsClassicMode() Then Return True
 		Return IsHourInWindow(hour, workdayStartHour, broadcastEndHour)

@@ -498,6 +498,36 @@ Type ClassicModeOfferTest Extends TTest
 		assertTrue(CrScript(-1, -1).IsBroadcastableInWindow(), "no slot")
 	End Method
 
+	Method TestMultiBlockSlotMustEndInWindow() { test }
+		SetClassic()
+		Local l3:TProgrammeLicence = CrLicence(23, 2)
+		l3.data.blocks = 3
+		assertFalse(l3.IsBroadcastableInWindow(), "3 blocks slot 23-2")
+		Local l1:TProgrammeLicence = CrLicence(23, 2)
+		assertTrue(l1.IsBroadcastableInWindow(), "1 block slot 23-2")
+		Local l2:TProgrammeLicence = CrLicence(0, 2)
+		l2.data.blocks = 2
+		assertFalse(l2.IsBroadcastableInWindow(), "2 blocks slot 0-2")
+		Local l2b:TProgrammeLicence = CrLicence(22, 2)
+		l2b.data.blocks = 2
+		assertTrue(l2b.IsBroadcastableInWindow(), "2 blocks slot 22-2")
+
+		assertFalse(CrScript(23, 2, 3).IsBroadcastableInWindow(), "script 3 blocks slot 23-2")
+		assertTrue(CrScript(23, 2, 1).IsBroadcastableInWindow(), "script 1 block slot 23-2")
+	End Method
+
+	Method TestMultiBlockLiveMustEndInWindow() { test }
+		SetClassic()
+		Local live:TProgrammeLicence = CrLiveLicence(23)
+		live.data.blocks = 4
+		assertFalse(live.IsBroadcastableInWindow(), "4 blocks live at 23")
+		live.data.blocks = 2
+		assertTrue(live.IsBroadcastableInWindow(), "2 blocks live at 23")
+		Local live2:TProgrammeLicence = CrLiveLicence(20)
+		live2.data.blocks = 4
+		assertTrue(live2.IsBroadcastableInWindow(), "4 blocks live at 20")
+	End Method
+
 	Method Test24hAlwaysTrue() { test }
 		assertTrue(CrLicence(6, 10).IsBroadcastableInWindow(), "licence slot")
 		assertTrue(CrLiveLicence(15).IsBroadcastableInWindow(), "live")

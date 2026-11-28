@@ -1012,11 +1012,13 @@ Type TScript Extends TScriptBase {_exposeToLua="selected"}
 	'24h mode: always true
 	Method IsBroadcastableInWindow:Int() {_exposeToLua}
 		If Not GameRules.IsClassicMode() Then Return True
-		If Not HasBroadcastTimeSlot() Then Return True
 
 		Local slotEnd:Int = broadcastTimeSlotEnd
 		If broadcastTimeSlotStart > slotEnd Then slotEnd :+ 24
-		For Local hour:Int = EachIn GameRules.GetEveningHours()
+		For Local startHour:Int = EachIn GameRules.GetEveningHours()
+			If Not GameRules.AreBlocksInBroadcastWindow(startHour, blocks) Then Continue
+			If Not HasBroadcastTimeSlot() Then Return True
+			Local hour:Int = startHour
 			If hour < broadcastTimeSlotStart Then hour :+ 24
 			If hour >= broadcastTimeSlotStart And (hour + Max(1, blocks) - 1) < slotEnd Then Return True
 		Next

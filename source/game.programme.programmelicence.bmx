@@ -1419,7 +1419,7 @@ Type TProgrammeLicence Extends TBroadcastMaterialSource {_exposeToLua="selected"
 		If Not GameRules.IsClassicMode() Then Return True
 
 		If data And data.IsLive() And Not data.IsAlwaysLive()
-			If Not GameRules.IsBroadcastHour( GetWorldTime().GetDayHour(data.GetReleaseTime()) ) Then Return False
+			If Not GameRules.AreBlocksInBroadcastWindow( GetWorldTime().GetDayHour(data.GetReleaseTime()), GetBlocks(TVTBroadcastMaterialType.PROGRAMME) ) Then Return False
 		EndIf
 		Return True
 	End Method
