@@ -214,4 +214,61 @@ Bei 48000 (CPU-gebunden): Release 3,4–3,6, Bench 3,6–4,3. Der Bench-Build is
 damit höchstens ~5–15 % langsamer; die Streuung durch Last auf dem PC
 (±0,4 s) ist ähnlich groß. Eine 8 × 14-Serie dauert dadurch etwa 10 s länger.
 
+## 2026-11-28 – Task 5: faire Zuschauerprognose, Programmwert, Slot-Verbesserung
+
+Die KI liest keine Programmqualität der Gegner mehr (`getBroadcastedProgrammeQuality`,
+`GetCurrentProgrammeQuality` sind aus dem Lua-Code verschwunden; der Test
+`TestNoHiddenApiCalls` prüft das). Die Stärke eines Gegners zu einer Stunde
+schätzt sie aus dessen vergangenen Zuschaueranteilen: das Marktmodell der Engine
+wird per Bisektion umgekehrt und das Ergebnis je Stunde gleitend gemittelt.
+Die Prognose lernt je Stunde, wie weit das Modell danebenliegt (Ist / Prognose,
+anfangs ungefähr Faktor 1,2–2,7, nachts am stärksten), und rechnet das heraus;
+aus dem Restfehler ergibt sich der Sicherheitsabschlag bei Werbeverträgen.
+
+Bench-Ordner: `D:/AIPC/tvtower-aibench/t5/` (Seed 2000, Plätze rotiert, 10 parallel).
+
+### Zweig-KI (normal) gegen Referenz (die noch schummelt)
+
+| Serie | Tag 14 (Differenz Zweig − Ref.) | Tag 28 | Siege |
+|---|---|---|---|
+| Stand vor Task 5 (t3fix, 28 Partien) | −0,088 ± 0,344 | – | – |
+| Zwischenstand it1 (24 × 14) | −0,030 ± 0,323 | – | 8 : 16 |
+| Zwischenstand it2 (24 × 14, Modellkorrektur) | −0,181 ± 0,274 | – | 11 : 13 |
+| **Endstand (31 × 28)** | **+0,132 ± 0,334** | **+0,032 ± 0,312** | 16 : 15 |
+
+Keiner der Unterschiede ist signifikant: die Zweig-KI ist ohne den Blick auf die
+Gegnerqualität etwa gleich stark wie die schummelnde Referenz.
+Mittelwerte Tag 28 (Zweig zu Referenz): Vermögen 4,09 Mio. zu 4,53 Mio., Anteil
+Hauptsendezeit 0,263 zu 0,238, Gesamtanteil 0,261 zu 0,239, Image 20,6 zu 18,4,
+Reichweite 10,3 Mio. zu 9,7 Mio., Betty 1111 zu 1081, Verträge erfüllt 229 zu 222,
+geplatzt 1,9 zu 4,2, 0 Lua-Fehler, 0 Sendeausfälle. Die Zweig-KI holt mehr
+Zuschauer und Image, verdient aber weniger Vermögen.
+
+Ein Lauf (run 14) stürzte ab (0xC0000005) und fehlt in der Wertung: Thread der
+Referenz-KI (Spieler 4) in `TLuaFunctions.isRoomUnused` →
+`TRoomBase.isOccupant` → `TRoomCollection.GetInstance` (game.room.bmx:28),
+aufgerufen über die Lua-Reflection. Gleiches Muster wie die früheren seltenen
+Abstürze im KI-Thread; nicht weiter untersucht.
+
+### Skill hard gegen normal (24 × 14)
+
+Tag 7: +0,008 ± 0,260; Tag 14: **−0,342 ± 0,303, signifikant** (6 : 18 Siege).
+Schon vor Task 5 war hard nicht besser (−0,092 ± 0,341). hard plant drei Tage
+voraus und reagiert schneller; die Slot-Verbesserung haben beide. Offene Frage
+für den nächsten Task, warum mehr Vorausplanung hier schadet.
+
+### Klassischer Modus (5 × 14, Seed 3000)
+
+Tag 7: −0,564 ± 0,382 (signifikant, 0 : 5), Tag 14: +0,059 ± 0,997 (3 : 2).
+0 Lua-Fehler, 0 Sendeausfälle, keine Abstürze.
+
+### Rechenzeit
+
+`aiTickMs` (gleiche Serie, gleiches Tempo, 10 parallel): Zweig 0,466 ms zu
+Referenz 0,441 ms (Tag 28), 0,483 zu 0,455 (Tag 14), also etwa +6 %. Der erste
+Entwurf lag bei +22 %; die Prognosen werden jetzt je Spieltag, Stunde und Lizenz
+zwischengespeichert und nur verworfen, wenn eine Ausstrahlung die Aktualität der
+Lizenz senkt oder sich die Gegnerschätzung der Stunde ändert. Bewertet werden je
+Slot nur die 6 besten Kandidaten der alten Heuristik.
+
 <!-- RESULTS -->

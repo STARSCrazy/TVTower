@@ -573,6 +573,88 @@ function TaskSchedule:GetMoneyPerViewer()
 end
 
 
+-- a "luaLicence" (see GetAllProgrammeLicences) for a licence
+function TaskSchedule:GetLuaLicence(licence)
+	local id = licence.GetID()
+	if self.availableProgrammes == nil then self:GetAllProgrammeLicences({}) end
+	for _, luaLicence in ipairs(self.availableProgrammes) do
+		if luaLicence.Id == id then return luaLicence end
+	end
+	return {
+		Id = id,
+		title = licence.GetTitle(),
+		licence = licence,
+		blocks = licence.data.GetBlocks(2),
+		topicality = licence:GetTopicality(),
+		maxTopicality = licence.GetMaxTopicality(),
+		xrated = licence.GetData().IsXRated()
+	}
+end
+
+
+-- skill switch: replace planned programmes by clearly better ones
+function TaskSchedule:UsesSlotImprovement()
+	local skill = getPlayer().Skill
+	return skill ~= nil and skill.useSlotImprovement == true
+end
+
+
+-- a clearly better licence (AIEvaluate.IsSlotImprovement) for a slot
+-- holding a planned programme, or nil. Candidates must not be planned in
+-- another upcoming slot, must not be longer than the planned programme
+-- and the ads of the slot must still be satisfied.
+-- upcomingLicenceIDs: set of licence IDs planned in upcoming slots
+function TaskSchedule:FindSlotImprovement(day, hour, currentMaterial, forbiddenIDs, upcomingLicenceIDs)
+	local currentLicence = currentMaterial.GetSource()
+	if currentLicence == nil or currentLicence.IsProgrammeLicence() ~= 1 then return nil end
+	-- live programmes are bound to their time
+	if currentLicence:IsLive() > 0 then return nil end
+
+	local currentBlocks = currentMaterial.GetBlocks(2)
+	local currentID = currentLicence.GetID()
+	local list = {}
+	for _, luaLicence in ipairs(self:GetProgrammeLicencesForBlock(day, hour, nil, forbiddenIDs)) do
+		if luaLicence.Id ~= currentID and luaLicence.blocks <= currentBlocks and not upcomingLicenceIDs[luaLicence.Id] then
+			table.insert(list, luaLicence)
+		end
+	end
+	if #list == 0 then return nil end
+
+	local best, bestValue = self:ChooseBestLicence(list, day, hour)
+	if best == nil then return nil end
+
+	local player = getPlayer()
+	local currentValue = AIEvaluate.ProgrammeValue(self:GetEvaluationEnv(), self:GetLuaLicence(currentLicence), day, hour, nil, player.Personality, player.Skill)
+	if not AIEvaluate.IsSlotImprovement(currentValue, bestValue) then return nil end
+	if not self:AdsStillFit(day, hour, best) then return nil end
+
+	return best, bestValue, currentValue
+end
+
+
+-- whether the ads planned after each block of the licence would still
+-- reach their minimum audience
+function TaskSchedule:AdsStillFit(day, hour, luaLicence)
+	local env = self:GetEvaluationEnv()
+	local total, audience, correction = AIEvaluate.PredictAudience(env, luaLicence, day, hour, nil, nil)
+	if audience == nil then return false end
+
+	local riskyness = self:GetGuessedAudienceRiskyness(day, hour, nil, 1, getPlayer())
+	local plan = MY.GetProgrammePlan()
+	for block = 0, math.max(1, luaLicence.blocks) - 1 do
+		local adDay, adHour = FixDayAndHour(day, hour + block)
+		local ad = plan.GetAdvertisement(adDay, adHour)
+		if ad ~= nil and ad.isType(TVT.Constants.BroadcastMaterialType.ADVERTISEMENT) == 1 then
+			local contract = TVT.of_getAdContractByID(ad.GetReferenceID())
+			if contract ~= nil and audience.GetTotalValue(contract.GetLimitedToTargetGroup()) * correction * riskyness < contract.GetMinAudience(TVT.ME) then
+				return false
+			end
+		end
+	end
+	return true
+end
+
+
 -- remember the raw predicted audience of the programme planned for a slot
 function TaskSchedule:StorePrediction(day, hour, total)
 	if total == nil or total <= 0 then return end
@@ -2311,6 +2393,8 @@ end
 
 function JobProgrammeSchedule:Prepare(pParams)
 	self.plannedHours = 0
+	-- rebuilt on first use (GetUpcomingLicenceIDs)
+	self.upcomingLicenceIDs = nil
 	--up to 5 planning tries
 	self.planRunsLeft = self.planRuns
 	self.Task:GetAllProgrammeLicences({})
@@ -2453,6 +2537,20 @@ end
 
 
 
+-- set of licence IDs planned for the next 24 hours (plain numbers only,
+-- the job is saved with the task); kept up to date while planning
+function JobProgrammeSchedule:GetUpcomingLicenceIDs()
+	if self.upcomingLicenceIDs == nil then
+		self.upcomingLicenceIDs = {}
+		for _, licence in ipairs(self.Task:GetUpcomingProgrammesLicenceList(0, 24)) do
+			self.upcomingLicenceIDs[licence.GetID()] = true
+		end
+	end
+	return self.upcomingLicenceIDs
+end
+
+
+-- plan/optimize the existing schedule for the given time slot
 function JobProgrammeSchedule:FillSlot(day, hour)
 	-- a) replace infomercials with programme during primetime
 	-- b) replace infomercials with ones providing higher income
@@ -2580,6 +2678,18 @@ function JobProgrammeSchedule:FillSlot(day, hour)
 		else
 --			self:LogDebug("Set programme (avoid outage): " .. fixedDay .. "/" .. fixedHour .. ":55  FAILED - no best programme.", true)
 		end
+
+	-- slot improvement: replace a planned programme by a clearly better one
+	elseif canSendProgramme and currentBroadcastMaterial ~= nil and currentBroadcastBlock == 1
+	       and currentBroadcastMaterial.isType(TVT.Constants.BroadcastMaterialType.PROGRAMME) == 1
+	       and self.Task:UsesSlotImprovement() then
+		local better, betterValue, currentValue = self.Task:FindSlotImprovement(fixedDay, fixedHour, currentBroadcastMaterial, forbiddenIDs, self:GetUpcomingLicenceIDs())
+		if better ~= nil then
+			chosenBroadcastLog = "Set programme (improved) \"" .. better.title .. "\" [" .. better.Id .."] instead of \"" .. currentBroadcastMaterial.GetTitle() .. "\". Value: " .. math.floor(betterValue) .. " vs " .. math.floor(currentValue)
+			self:LogInfo(chosenBroadcastLog)
+			chosenBroadcastSource = better.licence
+			chosenBroadcastMaterial = TVT.CreateBroadcastMaterialFromSource(chosenBroadcastSource)
+		end
 	end
 
 
@@ -2674,6 +2784,9 @@ function JobProgrammeSchedule:FillSlot(day, hour)
 				adjustedBlocks = response.data.GetBlocks(2)
 
 				currentBroadcastMaterial = response.data
+				if self.upcomingLicenceIDs ~= nil and chosenBroadcastSource.IsProgrammeLicence() == 1 then
+					self.upcomingLicenceIDs[chosenBroadcastSource.GetID()] = true
+				end
 			end
 		else
 			self:LogError("JobProgrammeSchedule:FillSlot "..fixedDay .."/" .. string.format("%02d", fixedHour) .. ":05. Failed to place broadcast. Result code: " .. result)
