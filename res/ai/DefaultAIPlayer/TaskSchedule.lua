@@ -652,7 +652,7 @@ function TaskSchedule:AdsStillFit(day, hour, luaLicence)
 	if audience == nil then return false end
 	local riskyness = self:GetGuessedAudienceRiskyness(day, hour, nil, 1, getPlayer())
 	local licence = luaLicence.licence
-	return AIEvaluate.AdsFitProgramme(contracts, licence.GetGenre(), licence.GetFlags(),
+	return AIEvaluate.AdsFitProgramme(contracts, AIEvaluate.ProgrammeGenreOf(licence), AIEvaluate.ProgrammeFlagsOf(licence),
 		function(contract) return audience.GetTotalValue(contract.GetLimitedToTargetGroup()) * correction * riskyness end,
 		TVT.ME)
 end
@@ -1152,10 +1152,9 @@ function TaskSchedule:FilterAdContractsByFlagsGenresTargetgroups(contractList, f
 		for k,v in pairs(contractList) do
 			local addIt = true
 			--self:LogDebug(" - " .. v.GetTitle() .. "    " .. flags .." ~= " .. v.GetLimitedToProgrammeFlag() .. "    " .. genre .." ~= " .. v.GetLimitedToProgrammeGenre() )
-			-- flags
-			if addIt and flags > 0 and (v.GetLimitedToProgrammeFlag() > 0 and v.IsLimitedToProgrammeFlag(flags) == 0) then addIt = false end
-			-- genres
-			if addIt and genre > 0 and (v.GetLimitedToProgrammeGenre() > 0 and v.IsLimitedToProgrammeGenre(genre) == 0) then addIt = false end
+			-- genre and flag limits as the engine checks them (genre 0 is a
+			-- real genre, forbidden flags count too); -1 = not filtered
+			if addIt and not AIEvaluate.AdAcceptsProgramme(v, genre, flags) then addIt = false end
 			-- targetgroups
 			if addIt and targetgroups > 0 and (v.GetLimitedToTargetGroup() > 0 and v.IsLimitedToTargetGroup(targetgroups) == 0) then addIt = false end
 
@@ -1220,7 +1219,7 @@ function TaskSchedule:GetFilteredAdContractList(guessedAudience, day, hour, forB
 
 	-- keep only contracts with suiting genre/flags
 	if forBroadcastMaterial and forBroadcastMaterial.isType(TVT.Constants.BroadcastMaterialType.Programme) == 1 then
-		filteredContracts = self:FilterAdContractsByFlagsGenresTargetgroups(filteredContracts, forBroadcastMaterial.licence.GetFlags(), forBroadcastMaterial.licence.GetGenre())
+		filteredContracts = self:FilterAdContractsByFlagsGenresTargetgroups(filteredContracts, AIEvaluate.ProgrammeFlagsOf(forBroadcastMaterial.licence), AIEvaluate.ProgrammeGenreOf(forBroadcastMaterial.licence))
 	end
 -- a) just return all allowed contracts
 	filteredContracts = FilterAdContractsByMinAudience(filteredContracts, nil, guessedAudience)
@@ -2038,7 +2037,7 @@ function JobAdSchedule:CheckSlot(day, hour, guessedAudience)
 		-- keep only contracts with suiting genre/flags
 		if table.count(filteredContracts) > 0 then
 			if currentProgramme and currentProgramme.isType(TVT.Constants.BroadcastMaterialType.Programme) == 1 then
-				filteredContracts = self.Task:FilterAdContractsByFlagsGenresTargetgroups(filteredContracts, currentProgramme.licence.GetFlags(), currentProgramme.licence.GetGenre())
+				filteredContracts = self.Task:FilterAdContractsByFlagsGenresTargetgroups(filteredContracts, AIEvaluate.ProgrammeFlagsOf(currentProgramme.licence), AIEvaluate.ProgrammeGenreOf(currentProgramme.licence))
 			end
 			self:LogTrace("  with suiting genre/flags: " .. table.count(filteredContracts))
 

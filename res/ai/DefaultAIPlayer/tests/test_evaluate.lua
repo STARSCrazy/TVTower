@@ -302,3 +302,27 @@ function Test_AdsStillFitAfterSwap()
 	assert(AIEvaluate.AdsFitProgramme({ newContract(500) }, GENRE_DRAMA, 0, audience, 1), "unlimited ad with enough audience")
 	assert(AIEvaluate.AdsFitProgramme({}, GENRE_DRAMA, 0, audience, 1), "no planned ads")
 end
+
+
+-- ad limits are checked against the programme's data flags (LIVE, XRATED,
+-- ...), as the engine does; licence.GetFlags() is a different field
+function Test_AdLimitsUseProgrammeDataFlags()
+	local FLAG_LIVE, FLAG_XRATED = 1, 8
+	local licence = {
+		GetFlags = function() return FLAG_XRATED end,
+		GetDataFlags = function() return FLAG_LIVE end,
+		GetGenre = function() return 0 end
+	}
+	LuaTest.AssertEquals(FLAG_LIVE, AIEvaluate.ProgrammeFlagsOf(licence), "data flags")
+	LuaTest.AssertEquals(0, AIEvaluate.ProgrammeGenreOf(licence), "genre")
+
+	local audience = function(contract) return 1000 end
+	local genre, flags = AIEvaluate.ProgrammeGenreOf(licence), AIEvaluate.ProgrammeFlagsOf(licence)
+	assert(AIEvaluate.AdsFitProgramme({ newContract(500, nil, FLAG_LIVE) }, genre, flags, audience, 1), "live ad before a live programme")
+	assert(AIEvaluate.AdsFitProgramme({ newContract(500, nil, nil, FLAG_XRATED) }, genre, flags, audience, 1), "licence flags must not count as programme flags")
+
+	-- unknown genre/flags (-1) skip the check (ad list filter without a programme)
+	assert(AIEvaluate.AdAcceptsProgramme(newContract(500, 3, FLAG_LIVE, FLAG_XRATED), -1, -1), "unknown programme")
+	-- a programme without flags does not satisfy a flag-limited ad
+	assert(not AIEvaluate.AdAcceptsProgramme(newContract(500, nil, FLAG_LIVE), -1, 0), "no flags")
+end

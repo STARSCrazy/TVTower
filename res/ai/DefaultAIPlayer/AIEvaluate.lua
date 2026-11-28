@@ -263,16 +263,35 @@ local function bitAnd(a, b)
 	return result
 end
 
+-- programme flags the engine checks ad limits against
+-- (TProgramme.GetProgrammeFlags = data flags like LIVE or XRATED).
+-- Not licence.GetFlags(): that is the licence's own base flag field.
+function AIEvaluate.ProgrammeFlagsOf(licence)
+	return licence.GetDataFlags()
+end
+
+
+-- programme genre the engine checks genre limits against
+function AIEvaluate.ProgrammeGenreOf(licence)
+	return licence.GetGenre()
+end
+
+
 -- whether an ad contract accepts a programme of that genre and with those
--- flags in front of it (as TAdContract.IsPassingRequirements: genre -1
--- means "not limited", flags are bit masks)
+-- flags in front of it (as TAdContract.IsPassingRequirements: a genre
+-- limit -1 means "not limited", genre 0 is a real genre; flags are bit
+-- masks). genre or flags nil/-1: unknown, that check is skipped.
 function AIEvaluate.AdAcceptsProgramme(contract, genre, flags)
-	local limitedGenre = contract.GetLimitedToProgrammeGenre()
-	if limitedGenre >= 0 and limitedGenre ~= genre then return false end
-	local limitedFlag = contract.GetLimitedToProgrammeFlag()
-	if limitedFlag > 0 and bitAnd(limitedFlag, flags) == 0 then return false end
-	local forbiddenFlag = contract.GetForbiddenProgrammeFlag()
-	if forbiddenFlag > 0 and bitAnd(forbiddenFlag, flags) ~= 0 then return false end
+	if genre ~= nil and genre >= 0 then
+		local limitedGenre = contract.GetLimitedToProgrammeGenre()
+		if limitedGenre >= 0 and limitedGenre ~= genre then return false end
+	end
+	if flags ~= nil and flags >= 0 then
+		local limitedFlag = contract.GetLimitedToProgrammeFlag()
+		if limitedFlag > 0 and bitAnd(limitedFlag, flags) == 0 then return false end
+		local forbiddenFlag = contract.GetForbiddenProgrammeFlag()
+		if forbiddenFlag > 0 and bitAnd(forbiddenFlag, flags) ~= 0 then return false end
+	end
 	return true
 end
 
