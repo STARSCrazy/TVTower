@@ -301,18 +301,27 @@ function AIPlayer:OnDayBegins()
 end
 
 
+-- room/target events can arrive before any task was started (e.g.
+-- classic mode: the engine walks the figure to its boss at game start
+-- while figure commands are locked and no OnTick selected a task yet)
 function AIPlayer:OnBeginEnterRoom(roomId, result)
-	self.CurrentTask:OnBeginEnterRoom(roomId, result)
+	if self.CurrentTask ~= nil then
+		self.CurrentTask:OnBeginEnterRoom(roomId, result)
+	end
 end
 
 
 function AIPlayer:OnEnterRoom(roomId)
-	self.CurrentTask:OnEnterRoom(roomId)
+	if self.CurrentTask ~= nil then
+		self.CurrentTask:OnEnterRoom(roomId)
+	end
 end
 
 
 function AIPlayer:OnReachTarget()
-	self.CurrentTask:OnReachTarget()
+	if self.CurrentTask ~= nil then
+		self.CurrentTask:OnReachTarget()
+	end
 end
 
 

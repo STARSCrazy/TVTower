@@ -369,6 +369,9 @@ end
 -- task is abandoned and a fresh one starts once commands are allowed.
 function DefaultAIPlayer:IsFigureLocked()
 	if TVT.IsFigureCommandLocked() ~= 1 then
+		-- unlocked: OnTick continues with Tick() -> TickProcessTask(),
+		-- which starts the normal task selection when no task exists yet
+		-- (classic game start) or the aborted one is finished
 		self.figureLocked = false
 		return false
 	end
