@@ -2,8 +2,13 @@
 """Evaluate TVTower AI benchmark CSVs (see README.md).
 
 Usage:
-  python tools/aibench/evaluate.py <csv...> [--days 14,28] [--group script,skill,styles]
+  python tools/aibench/evaluate.py <csv...> [--days 14,28] [--group script,skill,styles] [--per-metric]
   python tools/aibench/evaluate.py --selftest
+
+--per-metric (two groups only): the paired per-game difference of every
+score z-metric (and its weighted share of the score) and of raw values
+(money, credit, reach, contracts, outages, ...), to see which metric
+decides the score.
 
 Per game (run) and checkpoint day every metric is turned into a z-score
 among the players of that game (the opponents are the reference):
@@ -193,6 +198,62 @@ def evaluate(rows, day, group_keys):
     return len(games), result, paired, incomplete
 
 
+RAW_METRICS = ["netWorth", "money", "credit", "reach", "primeShare", "totalShare", "image", "bettyLove",
+               "contractsDone", "contractsFailed", "outageHours", "bankruptcies", "luaErrors", "aiTickMs"]
+
+
+def per_metric(rows, day, group_keys):
+    """paired per-game differences (first group - second) per metric:
+    {"z": {metric: (mean, ci)}, "raw": {metric: (mean, ci)}, "a", "b", "games"};
+    None unless exactly two groups meet in every game"""
+    games = defaultdict(list)
+    for r in rows:
+        if int(r["day"]) == day:
+            games[r["_game"]].append(r)
+    zdiff = defaultdict(list)
+    rawdiff = defaultdict(list)
+    groups = set()
+    for game, grows in games.items():
+        if len(grows) != PLAYERS:
+            continue
+        z = {key: z_scores([float(r[key]) for r in grows]) for key in WEIGHTS}
+        by_group = defaultdict(list)
+        for i, r in enumerate(grows):
+            by_group[tuple(r[k] for k in group_keys)].append(i)
+        groups.update(by_group)
+        if len(by_group) != 2:
+            return None
+        a, b = sorted(by_group)
+        def gmean(values, idx):
+            return sum(values[i] for i in idx) / len(idx)
+        for key in WEIGHTS:
+            zdiff[key].append(gmean(z[key], by_group[a]) - gmean(z[key], by_group[b]))
+        for key in RAW_METRICS:
+            if key in grows[0] and grows[0][key] not in (None, ""):
+                values = [float(r[key]) for r in grows]
+                rawdiff[key].append(gmean(values, by_group[a]) - gmean(values, by_group[b]))
+    if len(groups) != 2:
+        return None
+    a, b = sorted(groups)
+    return {"a": a, "b": b, "games": len(zdiff[next(iter(WEIGHTS))]),
+            "z": {k: mean_ci(v) for k, v in zdiff.items()},
+            "raw": {k: mean_ci(v) for k, v in rawdiff.items()}}
+
+
+def print_per_metric(day, pm):
+    if pm is None:
+        print(f"  day {day}: --per-metric needs exactly two groups per game")
+        return
+    a, b = "/".join(pm["a"]), "/".join(pm["b"])
+    print(f"  per metric, {a} - {b}, {pm['games']} games:")
+    for key, (mean, ci) in pm["z"].items():
+        sig = " *" if abs(mean) > ci else ""
+        print(f"    z({key:<11}) {mean:+.3f} +- {ci:.3f}  -> score {WEIGHTS[key] * mean:+.3f}{sig}")
+    for key, (mean, ci) in pm["raw"].items():
+        sig = " *" if abs(mean) > ci else ""
+        print(f"    {key:<15} {mean:+.6g} +- {ci:.4g}{sig}")
+
+
 def print_table(day, game_count, result, paired, group_keys, incomplete=()):
     print(f"\n=== day {day}: {game_count} games ===")
     if incomplete:
@@ -288,6 +349,16 @@ def selftest():
             f.write("1,0,1,0,80,0,0,a.xml\n2,0,1,-1073741819,40,3,0,b.xml\n3,0,1,,7200,0,1,c.xml\n")
         loaded, excluded = load([data])
         assert {r["run"] for r in loaded} == {"1"} and len(excluded) == 2
+    # per metric: A is best in every metric -> positive z differences
+    pm = per_metric(rows + rows2, 14, ["script"])
+    assert pm["a"] == ("A",) and pm["games"] == 2
+    approx(pm["z"]["netWorth"][0], (zz[0] + zz[2]) / 2 - (zz[1] + zz[3]) / 2)
+    approx(pm["raw"]["netWorth"][0], (4 + 3) / 2 - (1 + 2) / 2)
+    approx(pm["raw"]["bankruptcies"][0], 0 - 0.5)
+    # the weighted z differences add up to the score difference
+    _, _, paired2, _ = evaluate(rows + rows2, 14, ["script"])
+    approx(sum(WEIGHTS[k] * pm["z"][k][0] for k in WEIGHTS) - BANKRUPTCY_PENALTY * pm["raw"]["bankruptcies"][0],
+           paired2["mean"])
     print("selftest ok")
 
 
@@ -297,6 +368,7 @@ def main():
     parser.add_argument("--days", default="14,28", help="checkpoint days, e.g. 14,28")
     parser.add_argument("--group", default="script,skill,styles", help="CSV columns forming a group")
     parser.add_argument("--selftest", action="store_true")
+    parser.add_argument("--per-metric", action="store_true", help="paired difference per metric (two groups)")
     args = parser.parse_args()
 
     if args.selftest:
@@ -314,6 +386,8 @@ def main():
     for day in [int(d) for d in args.days.split(",") if d.strip()]:
         game_count, result, paired, incomplete = evaluate(rows, day, group_keys)
         print_table(day, game_count, result, paired, group_keys, incomplete)
+        if args.per_metric:
+            print_per_metric(day, per_metric(rows, day, group_keys))
     return 0
 
 
