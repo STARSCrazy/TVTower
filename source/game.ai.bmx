@@ -1105,6 +1105,54 @@ endrem
 	End Method
 
 
+	'=== PAST AUDIENCE ===
+	'The programme audience of every channel for hours which are already
+	'over - like a human sees them in the statistics.
+	'Current and future hours are not known yet and return -1.
+
+	'returns the total programme audience of the player in the given
+	'past hour (0 if nothing was broadcasted) or -1 if the hour is not
+	'over yet
+	Method GetPastAudience:Int(playerID:Int, day:Int, hour:Int)
+		If Not _IsPastAudienceHour(playerID, day, hour) Then Return -1
+
+		Local result:TAudienceResultBase = _GetPastAudienceResult(playerID, day, hour)
+		If Not result Then Return 0
+		Return Int(result.audience.GetTotalSum())
+	End Method
+
+
+	'returns the audience quote (audience / reached audience, 0..1) the
+	'statistics show for the player in the given past hour or -1 if the
+	'hour is not over yet
+	Method GetPastAudienceShare:Float(playerID:Int, day:Int, hour:Int)
+		If Not _IsPastAudienceHour(playerID, day, hour) Then Return -1
+
+		Local result:TAudienceResultBase = _GetPastAudienceResult(playerID, day, hour)
+		If Not result Then Return 0
+		Return result.GetAudienceQuotePercentage()
+	End Method
+
+
+	Method _IsPastAudienceHour:Int(playerID:Int, day:Int, hour:Int) {_private}
+		If playerID < 1 Or playerID > GetPlayerBaseCollection().GetCount() Then Return False
+		If hour < 0 Or hour > 23 Then Return False
+
+		Local today:Int = GetWorldTime().GetDay()
+		If day < today Then Return True
+		Return day = today And hour < GetWorldTime().GetDayHour()
+	End Method
+
+
+	Method _GetPastAudienceResult:TAudienceResultBase(playerID:Int, day:Int, hour:Int) {_private}
+		Local broadcastStat:TDailyBroadcastStatistic = GetDailyBroadcastStatistic(day)
+		If Not broadcastStat Then Return Null
+		Local result:TAudienceResultBase = broadcastStat.GetAudienceResult(playerID, hour, False)
+		If Not result Or Not result.audience Then Return Null
+		Return result
+	End Method
+
+
 	'== STATIONMAP ==
 
 	'compatibility
