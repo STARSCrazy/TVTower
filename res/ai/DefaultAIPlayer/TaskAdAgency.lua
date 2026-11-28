@@ -774,6 +774,11 @@ function SignContracts:ShouldSignContract(contract)
 end
 
 function SignContracts:AnalyzeGoodContract(contract, minAudience)
+	-- target group contracts: compare that group's audience with the
+	-- group's min audience, as the engine does (IsPassingRequirements)
+	local tg = contract.GetLimitedToTargetGroup()
+	local requiredAudience = minAudience
+	if tg > 0 then requiredAudience = contract.GetMinAudience(TVT.ME) end
 	local achieved = 0
 	local unsentSimilar = 0
 	local achivedOnlyInPrime = true
@@ -790,7 +795,7 @@ function SignContracts:AnalyzeGoodContract(contract, minAudience)
 
 					local aud = v.Audience
 					local sum = aud.GetTotalValue(tg)
-					if sum >= minAudience and sum * 0.6 < minAudience then
+					if sum >= requiredAudience and sum * 0.6 < requiredAudience then
 						achieved = achieved +1
 						if hour < 19 then achivedOnlyInPrime = false end
 					end

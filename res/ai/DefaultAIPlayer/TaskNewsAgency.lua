@@ -215,8 +215,10 @@ function JobCheckEventNews:Tick()
 	local maxTerrorLevel = TVT.ne_getTerroristAggressionLevelMax()
 	local levelDiff = maxTerrorLevel - terrorLevel
 
-	local vrLevel = TVT.ne_getTerroristAggressionLevel(0)
-	local frLevel = TVT.ne_getTerroristAggressionLevel(1)
+	-- group 0 targets the "frduban" room, group 1 the "vrduban" room
+	-- (TNewsAgency.GetTerroristNewsEvent)
+	local frLevel = TVT.ne_getTerroristAggressionLevel(0)
+	local vrLevel = TVT.ne_getTerroristAggressionLevel(1)
 
 	local player = getPlayer()
 	local checkSignsTask = player.TaskList[TASK_CHECKSIGNS]
@@ -233,8 +235,8 @@ function JobCheckEventNews:Tick()
 		if levelDiff < 2 then
 			roomBoardTask.RecognizedTerrorLevel = true
 		end
-		roomBoardTask.FRDubanTerrorLevel = vrLevel
-		roomBoardTask.VRDubanTerrorLevel = frLevel
+		roomBoardTask.FRDubanTerrorLevel = frLevel
+		roomBoardTask.VRDubanTerrorLevel = vrLevel
 	end
 
 	self.Status = JOB_STATUS_DONE

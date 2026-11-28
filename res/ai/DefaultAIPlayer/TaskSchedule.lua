@@ -642,6 +642,15 @@ function TaskSchedule:FilterProgrammeLicencesByBroadcastableState(luaLicenceList
 end
 
 
+-- whether an x-rated licence may get a lower quality level at that hour
+-- (so it is chosen for the night more often). The engine allows x-rated
+-- broadcasts 22:00-5:59 only; starting before 4:00 leaves room for
+-- multi-block licences.
+function TaskSchedule.IsXRatedNightSlot(hour, xrated)
+	return (hour > 21 or hour < 4) and xrated == 1
+end
+
+
 --TODO check usage and fallbacks!!
 function TaskSchedule:GetFilteredProgrammeLicenceList(minLevel, maxLevel, maxRerunsToday, fixedDay, fixedHour, useLicences)
 	if useLicences == nil then
@@ -653,7 +662,7 @@ function TaskSchedule:GetFilteredProgrammeLicenceList(minLevel, maxLevel, maxRer
 	for k,luaLicence in pairs(useLicences) do
 		--TODO determine broadcastlevel depending on all existing licences!!
 		local qLevel = luaLicence.qualityLevel
-		if fixedHour > 21 or fixedHour < 4 and luaLicence.xrated == 1 then
+		if TaskSchedule.IsXRatedNightSlot(fixedHour, luaLicence.xrated) then
 			if qLevel + 1 == maxLevel or qLevel - 2 >= minLevel then
 				if math.random(0, 10) > 6 then qLevel = minLevel end
 			end
@@ -1047,29 +1056,6 @@ function TaskSchedule:GetBestInfomercialForBlock(day, hour, forbiddenIDs)
 
 	-- sort the list by highest "PerViewerRevenue * Topicality * attract"
 	filteredInfomercialList = self:SortInfomercialsByAttraction(filteredInfomercialList, fixedDay, fixedHour)
-
---[[
-	-- precache complex weight calculation
-	-- else it would get called for each sort-comparison (a-b, a-c, a-d, b-c, c-d...)
-	local weights = {}
-	for k,v in pairs(availableInfomercialContracts) do
-		-- fetch how much it was run from "begin of day to hour-1"
-		-- skip calculation for hours 0 and 1 (-1h: not planned yet or
-		-- already refreshed)
-
-		if hour > 1 then
-			weights[ v.GetID() ] =  v.GetPerViewerRevenue() * v.GetQuality() * (0.2 + 0.8 ^ tonumber( TVT.of_GetBroadcastMaterialProgrammedCountInTimeSpan(v, TVT.Constants.BroadcastMaterialType.PROGRAMME, fixedDay, 0, fixedDay, fixedHour-1) ))
-		else
-			weights[ v.GetID() ] =  v.GetPerViewerRevenue() * v.GetQuality()
-		end
-	end
-
-	-- sort by "weight" (PerViewerRevenue and quality (because of attactivity/topicality))
-	local sortMethod = function(a, b)
-		return weights[ a.GetID() ] > weights[ b.GetID() ]
-	end
-	table.sort(availableInfomercialContracts, sortMethod)
---]]
 
 	-- return first or "nil" if empty
 	return table.first(filteredInfomercialList)

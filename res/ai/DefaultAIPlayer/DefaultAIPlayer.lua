@@ -440,7 +440,7 @@ function DefaultAIPlayer:RemoveRequisitionByReason(reason)
 	end
 
 	for k,v in pairs(removeList) do
-		self.RemoveRequisition(v)
+		self:RemoveRequisition(v)
 	end
 end
 
@@ -511,11 +511,10 @@ function DefaultAIPlayer:CleanUp()
 
 	self:LogDebug("Requisitions (before): " .. table.count(self.Requisitions))
 
-	local tempList = table.copy(self.Requisitions)
-
-	for k,v in pairs(tempList) do
-		if (not v:CheckActuality()) then
-			table.remove(self.Requisitions, index)
+	-- iterate backwards so removing keeps the remaining indices valid
+	for i = #self.Requisitions, 1, -1 do
+		if (not self.Requisitions[i]:CheckActuality()) then
+			table.remove(self.Requisitions, i)
 			self:LogDebug("Requisition removed")
 		end
 	end
