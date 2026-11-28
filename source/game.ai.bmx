@@ -28,6 +28,7 @@ Import "game.roomhandler.movieagency.bmx"
 Import "game.roomhandler.adagency.bmx"
 Import "game.roomhandler.scriptagency.bmx"
 Import "game.roomhandler.studio.bmx"
+Import "game.betty.bmx"
 Import "game.roomagency.bmx"
 Import "game.programmeproducer.bmx"
 
@@ -2447,6 +2448,93 @@ endrem
 	'LUA_be_getBettyLove
 	'LUA_be_getSammyGenre
 	'
+
+	'=== BETTY ===
+	'Only what a human can see and do: the presents (name, price, how
+	'often given) in the supermarket, the own present in the suitcase,
+	'buying in the supermarket and giving in Betty's room.
+	'Presents are referenced by their position 0 .. be_getPresentCount()-1.
+	'The value of a present for Betty is not shown to humans and therefore
+	'not available.
+
+	'returns Betty's love for the own channel (0 .. 10000)
+	Method be_getInLove:Int()
+		Return GetBetty().GetInLove(Self.ME)
+	End Method
+
+
+	Method be_getPresentCount:Int()
+		If Not TBettyPresent.GetPresent(0) Then Return 0
+		Return TBettyPresent.presents.length
+	End Method
+
+
+	'returns the price of the present or -1 if there is none
+	Method be_getPresentPrice:Int(index:Int)
+		Local present:TBettyPresent = TBettyPresent.GetPresent(index)
+		If Not present Then Return -1
+		Return present.price
+	End Method
+
+
+	'returns how often the present was given to Betty (all channels
+	'together, as the supermarket shows it) or -1 if there is none
+	Method be_getPresentGivenCount:Int(index:Int)
+		Local present:TBettyPresent = TBettyPresent.GetPresent(index)
+		If Not present Then Return -1
+		Return GetBetty().GetPresentGivenCount(present)
+	End Method
+
+
+	'returns the position of the present in the own suitcase or -1
+	Method be_getCurrentPresent:Int()
+		Local present:TBettyPresent = GetBetty().GetCurrentPresent(Self.ME)
+		If Not present Then Return -1
+
+		For Local i:Int = 0 Until be_getPresentCount()
+			If present.IsSame(TBettyPresent.GetPresent(i)) Then Return i
+		Next
+		Return -1
+	End Method
+
+
+	'buy a present (only in the supermarket); only one present fits
+	'into the suitcase
+	'Returns result-IDs: WRONGROOM / NOTFOUND / NOTALLOWED (suitcase
+	'not empty) / FAILED (not affordable) / OK
+	Method be_buyPresent:Int(index:Int)
+		If Not _PlayerInRoom("supermarket") Then Return Self.RESULT_WRONGROOM
+
+		Local present:TBettyPresent = TBettyPresent.GetPresent(index)
+		If Not present Then Return Self.RESULT_NOTFOUND
+		If GetBetty().GetCurrentPresent(Self.ME) Then Return Self.RESULT_NOTALLOWED
+
+		Local finance:TPlayerFinance = GetPlayerFinance(Self.ME)
+		If Not finance Or Not finance.CanAfford(present.price) Then Return Self.RESULT_FAILED
+		If Not GetBetty().BuyPresent(Self.ME, present) Then Return Self.RESULT_FAILED
+
+		finance.PayMisc(present.price)
+		Return Self.RESULT_OK
+	End Method
+
+
+	'give the present from the suitcase to Betty (only in Betty's room)
+	'Returns result-IDs: WRONGROOM / NOTFOUND (no present) / NOTALLOWED
+	'(Betty rejects it today, the present stays in the suitcase) / OK
+	Method be_givePresent:Int()
+		If Not _PlayerInRoom("betty") Then Return Self.RESULT_WRONGROOM
+
+		Local present:TBettyPresent = GetBetty().GetCurrentPresent(Self.ME)
+		If Not present Then Return Self.RESULT_NOTFOUND
+
+		Select GetBetty().GivePresent(Self.ME, present)
+			Case TBettyPresent.ACCEPT
+				Return Self.RESULT_OK
+			Case TBettyPresent.REJECT_ONE_PER_DAY
+				Return Self.RESULT_NOTALLOWED
+		End Select
+		Return Self.RESULT_FAILED
+	End Method
 
 	'=== CHANNEL PROGRAMME ARCHIVE ===
 

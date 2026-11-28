@@ -18,6 +18,8 @@ Type AIEngineTest Extends TTest
 		GetPlayerDifficultyCollection().SetAIUsesNormalEconomy(oldAIUsesNormalEconomy)
 		GetWorldTime().SetTimeGone(oldTimeGone)
 		GetDailyBroadcastStatisticCollection().Initialize()
+		If GetBetty().currentPresent.length > 0 Then GetBetty().currentPresent[0] = Null
+		GetBetty().Initialize()
 		player.SetLocalHumanControlled()
 		player.SetDifficulty("normal")
 		GameRules.Reset()
@@ -130,4 +132,47 @@ Type AIEngineTest Extends TTest
 		assertEqualsI(-1, lf.GetPastAudience(5, 5, 9), "invalid player")
 	End Method
 
+
+	'=== BETTY ===
+
+	Method TestBettyBuyOnlyInRoom() { test }
+		player.figure = New TFigure
+		Local lf:TLuaFunctions = CrLuaFunctions()
+		assertEqualsI(lf.RESULT_WRONGROOM, lf.be_buyPresent(1), "buy outside supermarket")
+		assertEqualsI(lf.RESULT_WRONGROOM, lf.be_givePresent(), "give outside Betty's room")
+		assertEqualsI(-1, lf.be_getCurrentPresent(), "nothing bought")
+
+		Local room:TRoomBase = New TRoomBase
+		room.name = "betty"
+		TFigure(player.figure).inRoom = room
+		assertEqualsI(lf.RESULT_WRONGROOM, lf.be_buyPresent(1), "buy in Betty's room")
+	End Method
+
+	Method TestBettyBuyAndGive() { test }
+		player.figure = New TFigure
+		Local room:TRoomBase = New TRoomBase
+		room.name = "supermarket"
+		TFigure(player.figure).inRoom = room
+		GetPlayerFinance(1).EarnGrantedBenefits(1000000)
+		Local lf:TLuaFunctions = CrLuaFunctions()
+
+		assertEqualsI(10, lf.be_getPresentCount(), "present count")
+		assertEqualsI(TBettyPresent.GetPresent(1).price, lf.be_getPresentPrice(1), "price")
+		assertEqualsI(-1, lf.be_getPresentPrice(10), "price out of range")
+
+		Local moneyBefore:Long = GetPlayerFinance(1).GetMoney()
+		assertEqualsI(lf.RESULT_OK, lf.be_buyPresent(1), "buy dinner")
+		assertEqualsI(1, lf.be_getCurrentPresent(), "present in suitcase")
+		assertEqualsL(moneyBefore - TBettyPresent.GetPresent(1).price, GetPlayerFinance(1).GetMoney(), "paid")
+		assertEqualsI(lf.RESULT_NOTALLOWED, lf.be_buyPresent(2), "only one present at a time")
+		assertEqualsI(lf.RESULT_NOTFOUND, lf.be_buyPresent(10), "invalid present")
+
+		room.name = "betty"
+		Local loveBefore:Int = lf.be_getInLove()
+		assertEqualsI(lf.RESULT_OK, lf.be_givePresent(), "give dinner")
+		assertEqualsI(-1, lf.be_getCurrentPresent(), "suitcase empty")
+		assertTrue(lf.be_getInLove() > loveBefore, "love increased")
+		assertTrue(lf.be_getPresentGivenCount(1) >= 1, "given count")
+		assertEqualsI(lf.RESULT_NOTFOUND, lf.be_givePresent(), "nothing to give")
+	End Method
 End Type
