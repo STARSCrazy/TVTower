@@ -13,6 +13,7 @@
 *.vscode/
 log.*.txt
 tests/
+!/res/ai/DefaultAIPlayer/tests/
 *logfiles/
 *savegames/
 *tools/
