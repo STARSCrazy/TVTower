@@ -2,6 +2,40 @@
 -- File: TaskMovieDistributor
 -- >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 
+-- Buying works by value (AIEvaluate.LicenceWorth): what a licence adds in
+-- the evening slots of the planning horizon over what the AI would
+-- broadcast there anyway, plus what a later sale brings back, minus its
+-- price. The state below holds functions and engine objects, so it lives
+-- in module locals and never in task fields (savegames); it is rebuilt
+-- on each visit.
+
+-- the AIEvaluate env for buying (see TaskMovieDistributor:GetBuyEnv),
+-- kept while day and own licence count stay the same
+local buyEnv = nil
+local buyEnvKey = nil
+-- the ratings of today before the last coverage change
+local earlierWorths = {}
+-- licence ID -> {worth, gross, perMoney, maxBid, used, allowed}
+local licenceWorths = {}
+-- licence ID -> highest bid we would make (for the outbid event)
+local auctionMaxBids = {}
+-- licence ID -> true: outbid while below our highest bid, bid again
+local outbidLicences = {}
+-- licence ID -> {day, hour} of a live licence, false if none found
+local liveSlotCache = {}
+-- days a live licence's broadcast time is searched for
+local LIVE_SEARCH_DAYS = 8
+-- own licences rated per slot when looking for what fills it anyway
+local ALTERNATIVE_CANDIDATES = 3
+-- a class not covered by own licences is not worth nothing: the AI fills
+-- it with infomercials or reruns. Its alternative is this share of the
+-- best own licence rated for it.
+local UNCOVERED_SHARE = 0.5
+-- Betty hates erotic programmes (-20 points per block, game.betty.bmx)
+-- and likes culture; the value model does not see her love
+local EROTIC_WEIGHT = 0.2
+local CULTURE_WEIGHT = 1.3
+
 _G["TaskMovieDistributor"] = class(AITask, function(c)
 	AITask.init(c)	-- must init base!
 	c.Id = _G["TASK_MOVIEDISTRIBUTOR"]
@@ -190,6 +224,334 @@ function TaskMovieDistributor:IsErotic(prog)
 		return false
 	end
 end
+
+
+
+-- ===== VALUE-BASED BUYING =====
+
+function TaskMovieDistributor.ForgetWorths()
+	licenceWorths = {}
+end
+
+
+function TaskMovieDistributor.RememberWorth(licenceID, entry)
+	licenceWorths[licenceID] = entry
+end
+
+
+function TaskMovieDistributor.WorthOf(licenceID)
+	return licenceWorths[licenceID]
+end
+
+
+-- the "luaLicence" (see TaskSchedule:GetAllProgrammeLicences) of any
+-- licence the AI may evaluate: an offer, an own licence or a series
+-- header (rated by its first episode). market: not (necessarily) owned,
+-- predicted via TVT.CreateEvaluationBroadcastMaterial
+function TaskMovieDistributor.WrapLicence(licence, market, withoutTargetGroups)
+	local episode = licence
+	local episodes = 1
+	local subCount = licence.GetSubLicenceCount()
+	if subCount > 0 then
+		episode = licence.GetSubLicenceAtIndex(0)
+		if episode == nil then return nil end
+		episodes = subCount
+		market = true
+	end
+	local data = episode.GetData()
+	-- target groups only matter for the personality weight of offers
+	local groups = {}
+	if not withoutTargetGroups then
+		for _, group in ipairs({1, 2, 4, 8, 16, 32, 64, 128, 256}) do
+			if data.HasTargetGroup(group) > 0 then table.insert(groups, group) end
+		end
+	end
+	return {
+		Id = episode.GetID(),
+		title = licence.GetTitle(),
+		licence = episode,
+		header = licence,
+		market = market,
+		blocks = data.GetBlocks(2),
+		topicality = episode:GetTopicality(),
+		maxTopicality = episode.GetMaxTopicality(),
+		xrated = data.IsXRated(),
+		episodes = episodes,
+		-- broadcasts left (-1 = no limit) and done so far (all channels,
+		-- as the engine counts them for the maximum topicality)
+		broadcastLimit = episode.GetBroadcastLimit(),
+		timesRun = episode:GetTimesBroadcasted(-1),
+		price = licence.GetPrice(TVT.ME),
+		genre = licence.GetGenre(),
+		targetGroups = groups,
+		culture = data.IsCulture() > 0,
+		erotic = (licence.GetGenre() == TVT.Constants.ProgrammeGenre.Erotic or data.HasSubGenre(TVT.Constants.ProgrammeGenre.Erotic) > 0)
+	}
+end
+
+
+-- the slot classes of the broadcast day {name, hour = representative
+-- hour, hours = hours per day}: 24h mode night/morning/afternoon/early
+-- evening/prime (together all 24 hours), classic mode one class per
+-- window hour
+function TaskMovieDistributor.SlotClasses()
+	if IsClassicMode() then
+		local classes = {}
+		for _, slot in ipairs(GetUpcomingBroadcastSlots(0, 0, GetEveningSlotCount())) do
+			table.insert(classes, {name = "window" .. slot.hour, hour = slot.hour, hours = 1})
+		end
+		return classes
+	end
+	return {
+		{name = "prime", hour = 20, hours = 4},          -- 20-23
+		{name = "early evening", hour = 18, hours = 3},  -- 17-19
+		{name = "afternoon", hour = 14, hours = 5},      -- 12-16
+		{name = "morning", hour = 9, hours = 6},         -- 6-11
+		{name = "night", hour = 1, hours = 6}            -- 0-5
+	}
+end
+
+
+-- whether the licence may start at that time (licence time slots, live
+-- time, broadcast window, x-rated only at night)
+function TaskMovieDistributor.CanBroadcastAt(luaLicence, day, hour)
+	if luaLicence.licence.CanStartBroadcastAtTime(TVT.Constants.BroadcastMaterialType.PROGRAMME, day, hour) ~= 1 then return false end
+	if TVT.Rules.AreBlocksInBroadcastWindow(hour, luaLicence.blocks) ~= 1 then return false end
+	if luaLicence.xrated == 1 and hour < 22 and hour + luaLicence.blocks > 5 then return false end
+	return true
+end
+
+
+-- day and hour of a live broadcast (first time the licence may start),
+-- nil for licences without a fixed live time
+function TaskMovieDistributor.FindLiveTime(luaLicence)
+	local licence = luaLicence.licence
+	if licence.IsLive() == 0 or licence.IsAlwaysLive() > 0 then return nil end
+	local cached = liveSlotCache[luaLicence.Id]
+	if cached == false then return nil end
+	if cached ~= nil then return cached.day, cached.hour end
+
+	local today = TVT.GetDay()
+	for day = today, today + LIVE_SEARCH_DAYS do
+		for hour = 0, 23 do
+			if licence.CanStartBroadcastAtTime(TVT.Constants.BroadcastMaterialType.PROGRAMME, day, hour) == 1 then
+				liveSlotCache[luaLicence.Id] = {day = day, hour = hour}
+				return day, hour
+			end
+		end
+	end
+	liveSlotCache[luaLicence.Id] = false
+	return nil
+end
+
+
+-- own licences that could fill a slot (no headers, broadcastable, not
+-- marked for selling)
+local ownCandidatesCache = nil
+function TaskMovieDistributor:GetOwnCandidates()
+	-- the same within a game hour (unless licences were bought/sold)
+	local count = TVT.GetProgrammeLicenceCount()
+	local key = TVT.GetDay() * 24 + getPlayer().hour
+	if ownCandidatesCache ~= nil and ownCandidatesCache.key == key and ownCandidatesCache.count == count then
+		return ownCandidatesCache.list
+	end
+	local player = getPlayer()
+	local toSell = player.licencesToSell or {}
+	local result = {}
+	for i = 0, TVT.GetProgrammeLicenceCount() - 1 do
+		local licence = TVT.GetProgrammeLicenceAtIndex(i)
+		if licence ~= nil and licence.GetSubLicenceCount() == 0 and licence.isNewBroadcastPossible() > 0
+		   and not table.contains(toSell, licence:GetReferenceID()) then
+			local luaLicence = TaskMovieDistributor.WrapLicence(licence, false, true)
+			if luaLicence ~= nil then table.insert(result, luaLicence) end
+		end
+	end
+	-- best first by the cheap heuristic (prime time, no audience model)
+	local weights = {}
+	local day = TVT.GetDay() + 1
+	for _, luaLicence in ipairs(result) do
+		weights[luaLicence.Id] = AITools:GetBroadcastAttraction(luaLicence.licence, day, 20)
+	end
+	table.sort(result, function(a, b) return weights[a.Id] > weights[b.Id] end)
+	ownCandidatesCache = {key = key, count = count, list = result}
+	return result
+end
+
+
+-- coverage of each slot class by owned licences: a class needs
+-- hours x planDays blocks of programme within the plan days; owned
+-- licences are given to the classes (best class first, best licence by
+-- the cheap heuristic first, then rated by value). alternative = value
+-- per block of the weakest licence needed to cover the class (the one a
+-- bought licence would replace); if the class is not covered,
+-- UNCOVERED_SHARE of the best own licence for it (0 without any).
+-- own: own candidates (GetOwnCandidates), usedIDs: licence IDs taken
+function TaskMovieDistributor:SetSlotAlternatives(env, classes, own, usedIDs)
+	local player = getPlayer()
+	local planDays = (player.Skill and player.Skill.planDays) or 1
+	for _, class in ipairs(classes) do
+		class.alternative = 0
+		local need = (class.hours or 1) * planDays
+		-- own is sorted by the cheap heuristic (see GetOwnCandidates)
+		local candidates = {}
+		for _, luaLicence in ipairs(own) do
+			if not usedIDs[luaLicence.Id] and TaskMovieDistributor.CanBroadcastAt(luaLicence, class.valueDay, class.hour) then
+				table.insert(candidates, luaLicence)
+			end
+		end
+
+		-- rate a few more than needed, take the best by value
+		local rated = {}
+		local blocks = 0
+		for _, luaLicence in ipairs(candidates) do
+			if blocks >= need + ALTERNATIVE_CANDIDATES then break end
+			local value = AIEvaluate.ProgrammeValue(env, luaLicence, class.valueDay, class.hour, nil, player.Personality, player.Skill)
+			table.insert(rated, {luaLicence = luaLicence, value = value})
+			blocks = blocks + math.max(1, luaLicence.blocks)
+		end
+		table.sort(rated, function(a, b) return a.value > b.value end)
+
+		local covered = 0
+		for _, entry in ipairs(rated) do
+			if covered >= need then break end
+			usedIDs[entry.luaLicence.Id] = true
+			covered = covered + math.max(1, entry.luaLicence.blocks)
+			if covered >= need then class.alternative = math.max(0, entry.value) end
+		end
+		if covered < need and #rated > 0 then
+			class.alternative = math.max(0, UNCOVERED_SHARE * rated[1].value)
+		end
+	end
+end
+
+
+-- the AIEvaluate env for buying (built once per visit): the schedule's
+-- evaluation env (audience model, opponent memory, prediction cache) plus
+-- the slot classes of the day and how well owned licences cover them
+function TaskMovieDistributor:GetBuyEnv()
+	local key = TVT.GetDay() .. ":" .. TVT.GetProgrammeLicenceCount()
+	if buyEnv ~= nil and buyEnvKey == key then return buyEnv end
+	-- coverage changed: all ratings are outdated (kept as an upper bound
+	-- for the rest of the day, see JobBuyMovies:Tick)
+	if buyEnvKey ~= nil and buyEnvKey:match("^%d+") == tostring(TVT.GetDay()) then
+		earlierWorths = licenceWorths
+	else
+		earlierWorths = {}
+	end
+	licenceWorths = {}
+	buyEnvKey = key
+	local player = getPlayer()
+	local scheduleTask = player.TaskList[_G["TASK_SCHEDULE"]]
+	local base = scheduleTask:GetEvaluationEnv()
+	local env = setmetatable({}, { __index = base })
+
+	local today = TVT.GetDay()
+	-- all classes are rated for tomorrow (one prediction per class)
+	local valueDay = today + 1
+	local classes = TaskMovieDistributor.SlotClasses()
+	for _, class in ipairs(classes) do class.valueDay = valueDay end
+
+	env.day = today
+	env.slotClasses = classes
+	env.price = function(luaLicence) return luaLicence.price end
+	env.episodes = function(luaLicence) return luaLicence.episodes end
+	env.genreOf = function(luaLicence) return luaLicence.genre end
+	env.targetGroupsOf = function(luaLicence) return luaLicence.targetGroups end
+	env.broadcastLimit = function(luaLicence) return luaLicence.broadcastLimit end
+	env.canBroadcastAt = TaskMovieDistributor.CanBroadcastAt
+	env.licenceWeight = function(luaLicence)
+		if luaLicence.erotic then return EROTIC_WEIGHT end
+		if luaLicence.culture then return CULTURE_WEIGHT end
+		return 1
+	end
+
+	local own = self:GetOwnCandidates()
+	self:SetSlotAlternatives(env, classes, own, {})
+
+	-- live slot: what fills that hour anyway (same coverage rule)
+	local task = self
+	local liveSlots = {}
+	env.liveSlot = function(luaLicence)
+		local liveDay, liveHour = TaskMovieDistributor.FindLiveTime(luaLicence)
+		if liveDay == nil then return nil end
+		local key = liveDay * 24 + liveHour
+		if liveSlots[key] == nil then
+			local slot = {day = liveDay, hour = liveHour, hours = 1, valueDay = liveDay}
+			task:SetSlotAlternatives(env, {slot}, own, {})
+			liveSlots[key] = slot
+		end
+		return liveSlots[key]
+	end
+
+	local text = ""
+	for _, class in ipairs(classes) do text = text .. string.format(" %s(%02d)=%d", class.name, class.hour, class.alternative) end
+	self:LogDebug("Buy classes (value per block of what covers them):" .. text)
+
+	buyEnv = env
+	return env
+end
+
+
+-- rates a licence of the dealer or the auction (AIEvaluate.LicenceWorth)
+-- and remembers the result; allowed = within the price limits
+function TaskMovieDistributor:AppraiseLicence(licence, maxPrice, maxPricePerBlock)
+	local player = getPlayer()
+	local env = self:GetBuyEnv()
+	local id = licence.GetID()
+	local allowed = TaskMovieDistributor.IsAllowed(licence, maxPrice, maxPricePerBlock)
+	local entry = licenceWorths[id]
+	if entry ~= nil and (entry.rated or not allowed) then
+		-- rated already today with the same coverage; limits may differ
+		entry.allowed = allowed
+		return entry
+	end
+	if not allowed then
+		-- cannot be bought: skip the (costly) audience predictions
+		entry = {worth = -1e12, gross = 0, perMoney = -1000, maxBid = 0, used = {}, allowed = false, rated = false}
+		licenceWorths[id] = entry
+		return entry
+	end
+	local luaLicence = TaskMovieDistributor.WrapLicence(licence, true)
+	if luaLicence == nil then return nil end
+
+	local gross, used = AIEvaluate.LicenceGrossValue(env, luaLicence, player.Personality, player.Skill)
+	local price = math.max(1, luaLicence.price)
+	entry = {
+		worth = gross - luaLicence.price,
+		gross = gross,
+		perMoney = (gross - luaLicence.price) / price,
+		maxBid = AIEvaluate.MaxBidForGross(gross, player.Personality),
+		used = used,
+		allowed = true,
+		rated = true
+	}
+	licenceWorths[id] = entry
+	return entry
+end
+
+
+-- whether a licence may be bought at all: no call-in shows (image), no
+-- live series (cannot be planned by time), within the price limits
+function TaskMovieDistributor.IsAllowed(licence, maxPrice, maxPricePerBlock)
+	if licence.isPaid() > 0 then return false end
+	if licence.GetSubLicenceCount() > 0 and licence.isLive() > 0 then return false end
+	if maxPrice ~= nil and not CheckMovieBuyConditions(licence, maxPrice, maxPricePerBlock, nil) then return false end
+	return true
+end
+
+
+-- outbid in an auction: come back and bid again while below our limit
+function TaskMovieDistributor.OnOutbid(licence, bid)
+	local id = licence.GetID()
+	local maxBid = auctionMaxBids[id]
+	if maxBid == nil or bid >= maxBid then return end
+	outbidLicences[id] = true
+	local player = getPlayer()
+	local task = player and player.TaskList and player.TaskList[_G["TASK_MOVIEDISTRIBUTOR"]]
+	if task ~= nil and IsNotTooLateToday(player.hour, 22) then
+		task.SituationPriority = math.max(task.SituationPriority or 0, 150)
+	end
+end
 -- <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
 
 
@@ -234,10 +596,6 @@ function JobBuyStartProgramme:Tick()
 
 	local movies = TVT.convertToProgrammeLicences(licencesResponse.data)
 	local goodMovies = {}
-	-- sort lowest first
-	local sortByPrice = function(a, b)
-		return a:GetPricePerBlock(TVT.ME, TVT.Constants.BroadcastMaterialType.PROGRAMME) < b:GetPricePerBlock(TVT.ME, TVT.Constants.BroadcastMaterialType.PROGRAMME)
-	end
 
 	local allowSeries = True
 
@@ -261,28 +619,32 @@ function JobBuyStartProgramme:Tick()
 			self:LogDebug("IGNORING PROGRAMME (old, genre) "..v:getTitle())
 		elseif pricePerBlock > 35000 then
 			self:LogDebug("IGNORING PROGRAMME (price) "..v:getTitle() .. " ".. pricePerBlock)
-		elseif math.random(0,10) > 8 then
-			-- ignore randomly
-			self:LogDebug("IGNORING PROGRAMME (random) "..v:getTitle())
 		else
 			if isSeries > 0 then allowSeries = False end
 			table.insert(goodMovies, v)
 		end
 	end
-	table.sort(goodMovies, sortByPrice)
+	-- best worth per money first (AIEvaluate.LicenceWorth)
+	local perMoney = {}
+	for _, v in ipairs(goodMovies) do
+		local entry = self.Task:AppraiseLicence(v)
+		perMoney[v:GetId()] = (entry and entry.perMoney) or -1000
+	end
+	table.sort(goodMovies, function(a, b) return perMoney[a:GetId()] > perMoney[b:GetId()] end)
 
 
 	local buyStartMovies = {}
-	for k,v in pairs(goodMovies) do
+	for _, v in ipairs(goodMovies) do
 		local price = v:GetPrice(TVT.ME)
-		-- stop iteration if getting low on budget
-		if budget < price then break end
-		table.insert(buyStartMovies, v)
-		budget = budget - price
+		-- skip what the remaining budget cannot pay
+		if budget >= price then
+			table.insert(buyStartMovies, v)
+			budget = budget - price
+		end
 	end
 
 	local boughtCount = 0
-	for k,v in pairs(buyStartMovies) do
+	for _, v in ipairs(buyStartMovies) do
 		--Fairness - leave licences for other players
 		--TODO find a better way to ensure all AIs have access to a "good" start programme
 		--Always buy the least bad programme, so at least one licence is bought on every visit?
@@ -291,7 +653,10 @@ function JobBuyStartProgramme:Tick()
 
 		local price = v:GetPrice(TVT.ME)
 		self:LogInfo("Buying start programme licence: " .. v:GetTitle() .. " price=" .. price)
-		TVT.md_doBuyProgrammeLicence(v:GetId())
+		if TVT.md_doBuyProgrammeLicence(v:GetId()) == TVT.RESULT_OK then
+			local entry = licenceWorths[v:GetId()]
+			if entry ~= nil then AIEvaluate.ReserveSlots(entry.used) end
+		end
 
 		--attention: we subtract from the overall "buying programme" budget!
 		self.Task:PayFromBudget(price)
@@ -612,91 +977,17 @@ function JobAppraiseMovies:AppraiseCurrentAuction()
 end
 
 
--- sets attractiveness of licences ... if fitting
+-- rates a licence by worth (AIEvaluate.LicenceWorth); the budget limits
+-- of AdjustMovieNiveau only decide whether it may be bought
 function JobAppraiseMovies:AppraiseMovie(licence)
-	self:LogDebug("AppraiseMovie \"" .. licence:GetTitle() .. "\"")
-	debugMsgDepth(1)
-	local player = getPlayer()
-	local stats = player.Stats
-	local pricePerBlockStats = nil
-	local qualityStats = nil
-	local myMoviesQuality = self.Task.MovieQuality
-
-	-- reset attractiveness, if it fits to the CURRENT conditions, it
-	-- gets updated accordingly
-	licence.SetAttractivenessString("0")
-
-	local qualityGate = myMoviesQuality.AverageValue
-	-- raise quality gate once a certail level is reached
-	-- but ensure quality gate is not too high for very late game
-	if player.coverage > 0.5 and player.coverage < 0.9 then
-		if licence:IsSingle() == 1 then
-			qualityGate = myMoviesQuality.MaxValue * 0.75
-		else
-			qualityGate = myMoviesQuality.MaxValue * 0.8
-		end
-	elseif self.Task.blocksCount > 120 then
-		qualityGate = (2 * qualityGate + myMoviesQuality.MaxValue) / 3
+	local maxPrice = self.MovieMaxPrice
+	if licence.IsSingle() ~= 1 then maxPrice = self.SeriesMaxPrice end
+	local entry = self.Task:AppraiseLicence(licence, maxPrice, self.MaxPricePerBlock)
+	if entry ~= nil then
+		self:LogDebug(string.format("Appraised \"%s\": price %d, worth %d (%.3f per money), max bid %d, broadcasts %d%s",
+			licence:GetTitle(), licence:GetPrice(TVT.ME), math.floor(entry.worth), entry.perMoney, entry.maxBid, #entry.used,
+			(entry.allowed and "") or ", not allowed"))
 	end
-
-	-- satisfied basic requirements?
-	if (licence.IsSingle() == 1) then
-		if (CheckMovieBuyConditions(licence, self.MovieMaxPrice, self.MaxPricePerBlock, qualityGate)) then
-			pricePerBlockStats = stats.MoviePricePerBlockAcceptable
-			qualityStats = stats.MovieQualityAcceptable
-		else
-			self:LogDebug("CheckMovieBuyConditions (single licence) not met. price: " .. licence.GetPrice(TVT.ME) .. " > " .. self.MovieMaxPrice .." or quality: " .. string.format("%.4f", licence.GetQuality()) .. " < " .. string.format("%.4f", qualityGate) )
-			debugMsgDepth(-1)
-			return
-		end
-	else
-		if (CheckMovieBuyConditions(licence, self.SeriesMaxPrice, self.MaxPricePerBlock, qualityGate)) then
-			pricePerBlockStats = stats.SeriesPricePerBlockAcceptable
-			qualityStats = stats.SeriesQualityAcceptable
-		else
-			self:LogDebug("CheckMovieBuyConditions (series) not met. price: " .. licence.GetPrice(TVT.ME) .. " > " .. self.SeriesMaxPrice .." or quality: " .. string.format("%.4f", licence.GetQuality()) .. " < " .. string.format("%.4f", qualityGate) )
-			debugMsgDepth(-1)
-			return
-		end
-	end
-
-	--TODO Statistik über alle gesehenen Filme, angebotene Filme, Filme die die Kriterien erfüllen, meine Filme?
-
-	-- the cheaper the better; due to extreme range of price per block, a good move will always have a low factor
-	-- you would have to calculate the factor based on movies in the same quality range
-	local financeFactor = 1.0
---	if pricePerBlockStats.AverageValue > 0 then financeFactor = ((pricePerBlockStats.MaxValue + pricePerBlockStats.AverageValue)/ 2) / licence:GetPricePerBlock(TVT.ME, TVT.Constants.BroadcastMaterialType.PROGRAMME) ; end
---	financeFactor = CutFactor(financeFactor, 0.1, 3)
---TODO currently no finance factor, so threshold for buying movies was reduced for the beginning of the game
-
-	-- the higher the quality the better (using quality gate yields low values later on)
-	local qualityFactor = 1.0
-	if qualityStats.AverageValue > 0 then qualityFactor = licence:GetQuality() / qualityStats.AverageValue; end
-	qualityFactor = CutFactor(qualityFactor, 0.1, 3)
-
-	if licence.GetData().IsXRated() > 0 then --and qualityFactor < 1.9
-		qualityFactor = qualityFactor * 0.6
-	end
-	if licence.GetData().IsCulture() > 0 then
-		qualityFactor = qualityFactor * 1.3
-	end
-	if licence.GetData().IsTrash() > 0 then
-		qualityFactor = qualityFactor * 0.4
-	end
-	if licence.isLive() > 0 and (licence.isSingle() ~= 1 or licence.isAlwaysLive() == 0) then
-		--TODO do not buy live licences
-		qualityFactor = qualityFactor * 0
-	end
-
-	if (licence.isPaid() > 0 ) then
-		-- TODO call in bad for the image; maybe later if the sender image is high enough?
-	else
-		licence.SetAttractivenessString(tostring(financeFactor * qualityFactor))
-	end
-
-
-	--self:LogTrace("licence '"..licence.getTitle().."': pricePerBlock=" .. licence:GetPricePerBlock(TVT.ME, TVT.Constants.BroadcastMaterialType.PROGRAMME) .." (".. licence:GetPricePerBlock(1, TVT.Constants.BroadcastMaterialType.PROGRAMME) .."  avg=" .. string.format("%.4f", pricePerBlockStats.AverageValue) ..")  quality=" .. string.format("%.4f", licence:GetQuality()) .. " (avg=" .. string.format("%.4f", qualityStats.AverageValue) ..")  qualityFactor=" .. string.format("%.4f", qualityFactor) .. "  financeFactor=" .. string.format("%.4f", financeFactor)  .."  => attractiveness=" .. string.format("%.4f", licence:GetAttractiveness()))
-	debugMsgDepth(-1)
 end
 -- <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
 
@@ -711,34 +1002,28 @@ function JobBuyMovies:typename()
 	return "JobBuyMovies"
 end
 
-function JobBuyMovies:Prepare(pParams)
-	--TODO nicht zufällig, sondern nach bestimmtem Kriterium?
-	if (self.Task.MoviesAtDistributor ~= nil) then
-		self.threshold = 1.0
-		if self.Task.blocksCount < 48 then self.threshold = 0.8 end
-		local sortFunction
-		local sortMethod = math.random(0,2)
-		--TODO solange die Auswahl noch nicht groß ist nach Preis (Qualität muss ja ohnehin hoch genug sein)
-		if self.Task.blocksCount > 0 and self.Task.blocksCount < 96 then sortMethod = 1 end
-		if getPlayer().coverage > 0.35 and math.random(0,10) > 3 then sortMethod = 2 end
-		if sortMethod == 0 then
-			self:LogTrace("sort by quality")
-			sortFunction = function(a, b)
-				return a:GetQuality() > b:GetQuality()
-			end
-		elseif sortMethod == 1 then 
-			self:LogTrace("sort by price per block")
-			sortFunction = function(a, b)
-				return a:GetPricePerBlock(TVT.ME, TVT.Constants.BroadcastMaterialType.PROGRAMME) < b:GetPricePerBlock(TVT.ME, TVT.Constants.BroadcastMaterialType.PROGRAMME)
-			end
-		else
-			self:LogTrace("sort attractiveness")
-			sortFunction = function(a, b)
-				return a:getAttractiveness() > b:getAttractiveness()
-			end
-		end
-		table.sort(self.Task.MoviesAtDistributor, sortFunction)
+-- licences of the list (0-based task tables), most worth first. Not by
+-- worth per money: cheap fillers would cover the slot classes first and
+-- leave no gain for the strong films (AIEvaluate.IsWorthBuying keeps the
+-- worth per money up). A module local, not a job field (savegames).
+local function sortedByWorth(list)
+	local sorted = {}
+	for _, licence in pairs(list or {}) do
+		if licence ~= nil then table.insert(sorted, licence) end
 	end
+	local function worth(licence)
+		local entry = licenceWorths[licence:GetId()]
+		return (entry and entry.worth) or -1e12
+	end
+	table.sort(sorted, function(a, b) return worth(a) > worth(b) end)
+	return sorted
+end
+local buyCandidates = {}
+local auctionCandidates = {}
+
+
+function JobBuyMovies:Prepare(pParams)
+	buyCandidates = sortedByWorth(self.Task.MoviesAtDistributor)
 end
 
 function JobBuyMovies:Tick()
@@ -749,11 +1034,9 @@ function JobBuyMovies:Tick()
 		return
 	end
 
-	local movies = self.Task.MoviesAtDistributor
 	--TODO not many licences - do not spend everything on new one
 	local maxPrice = self.Task.CurrentBargainBudget
 	local blocksCount = self.Task.blocksCount
-	local player = getPlayer()
 	if blocksCount > 0 and blocksCount < 120 then
 		if maxPrice > 250000 then
 			maxPrice = maxPrice * 0.5
@@ -763,76 +1046,73 @@ function JobBuyMovies:Tick()
 		--TODO max price added to deal with restarting after bankruptcy
 		--problematic for series (price per block would be better), good threshold hard to determine
 		if player.money > 2000000 then
-			if blocksCount < 60 then 
+			if blocksCount < 60 then
 				maxPrice = math.min(maxPrice*2, 600000)
-			elseif blocksCount < 120 then 
+			elseif blocksCount < 120 then
 				maxPrice = math.min(maxPrice*2, 1200000)
 			end
 		else
 			if blocksCount < 36 then
 				maxPrice = math.min(maxPrice, 300000)
-			elseif blocksCount < 64 then 
+			elseif blocksCount < 64 then
 				maxPrice = math.min(maxPrice, 600000)
 			end
 		end
 	end
 
 	local seriesOverBudgetOk = 1
-
-	if player.maxTopicalityBlocksCount > 12 and math.random(1, 10) > 5 then
-		--TODO more sophisticated version
-		--do not always buy something
-	elseif (movies ~= nil) then
-		for k,v in pairs(movies) do
-			if (self:shouldBuyMovie(v) == 1) then
-				local doBuy = 1
-				local priceToPay = v:GetPrice(TVT.ME)
-				if priceToPay > self.Task.CurrentBudget or priceToPay > maxPrice then doBuy = 0 end
-				if player.coverage > 0.75 and v:isSingle() ~= 1 and priceToPay < player.money / 2.5 and seriesOverBudgetOk == 1 then
-					seriesOverBudgetOk = 0
-					doBuy = 1
+	if #buyCandidates == 0 then
+		self:LogInfo("Movieagency does not offer any licences.")
+	end
+	for _, v in ipairs(buyCandidates) do
+		-- earlier purchases of this visit may have covered its slots
+		local entry = licenceWorths[v:GetId()] or earlierWorths[v:GetId()]
+		-- a purchase only raises the slot alternatives, so a licence not
+		-- worth buying before is not worth it now either
+		local stillCandidate = entry == nil or not entry.rated or AIEvaluate.IsWorthBuying(entry.worth, entry.gross - entry.worth)
+		if stillCandidate then
+			local appraise = self.Task.AppraiseMovies
+			local limit = appraise.MovieMaxPrice
+			if v:isSingle() ~= 1 then limit = appraise.SeriesMaxPrice end
+			entry = self.Task:AppraiseLicence(v, limit, appraise.MaxPricePerBlock)
+		end
+		if (self:shouldBuyMovie(v) == 1) then
+			local doBuy = 1
+			local priceToPay = v:GetPrice(TVT.ME)
+			if priceToPay > self.Task.CurrentBudget or priceToPay > maxPrice then doBuy = 0 end
+			if player.coverage > 0.75 and v:isSingle() ~= 1 and priceToPay < player.money / 2.5 and seriesOverBudgetOk == 1 then
+				seriesOverBudgetOk = 0
+				doBuy = 1
+			end
+			if doBuy == 1 then
+				self:LogInfo("Buying licence: " .. v:GetTitle() .. " (" .. v:GetId() .. ") - Price: " .. priceToPay..", worth: " .. math.floor(entry.worth) .. ", Quality: ".. v.GetQuality()..", MaxTop: "..v.GetMaxTopicality())
+				if TVT.md_doBuyProgrammeLicence(v:GetId()) == TVT.RESULT_OK then
+					AIEvaluate.ReserveSlots(entry.used)
 				end
-				if doBuy == 1 then
-					self:LogInfo("Buying licence: " .. v:GetTitle() .. " (" .. v:GetId() .. ") - Price: " .. priceToPay..", Quality: ".. v.GetQuality()..", MaxTop: "..v.GetMaxTopicality())
-					TVT.md_doBuyProgrammeLicence(v:GetId())
 
-					self.Task:PayFromBudget(priceToPay)
-					self.Task.CurrentBargainBudget = self.Task.CurrentBargainBudget - priceToPay
+				self.Task:PayFromBudget(priceToPay)
+				self.Task.CurrentBargainBudget = self.Task.CurrentBargainBudget - priceToPay
 
-					--do not spend all available money, if there are enough max-top blocks
-					--saves money for antennas
-					if blocksCount > 72 and player.maxTopicalityBlocksCount > 10 and player.money < 25000000 then
-						self.Task.CurrentBudget = 0
-					end
+				--do not spend all available money, if there are enough max-top blocks
+				--saves money for antennas
+				if blocksCount > 72 and player.maxTopicalityBlocksCount > 10 and player.money < 25000000 then
+					self.Task.CurrentBudget = 0
 				end
 			end
 		end
-	else
-		self:LogError("Movieagency does not offer any licences.")
 	end
 	self.Status = JOB_STATUS_DONE
 end
 
+-- buy by worth (AIEvaluate.LicenceWorth): genres are weighted by the
+-- personality inside the worth, never banned at random
 function JobBuyMovies:shouldBuyMovie(movie)
-	--TODO more sophisticated bias for choosing movie genre
-	if movie:GetAttractiveness() > self.threshold then
-		local genre = movie:GetGenre()
-		if self.Task:IsErotic(movie) and math.random(0,500) > 1 then
-			return 0
-		end
-		if genre == TVT.Constants.ProgrammeGenre.Horror and math.random(0,100) > 25 then
-			return 0
-		end
-		if genre == TVT.Constants.ProgrammeGenre.SciFi and math.random(0,100) > 25 then
-			return 0
-		end
-		if genre == TVT.Constants.ProgrammeGenre.Animation and math.random(0,100) > 25 then
-			return 0
-		end
+	local entry = TaskMovieDistributor.WorthOf(movie.GetId())
+	if entry ~= nil and entry.allowed ~= false and AIEvaluate.IsWorthBuying(entry.worth, entry.gross - entry.worth)
+	   and AIEvaluate.HasNearTermUse(entry.used) then
 		return 1
-	else
-		return 0
 	end
+	return 0
 end
 -- <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
 
@@ -852,63 +1132,46 @@ end
 
 
 function JobBidAuctions:Prepare(pParams)
-	local sortMethod = function(a, b)
-		return a:GetAttractiveness() > b:GetAttractiveness()
-	end
-	table.sort(self.Task.MoviesAtAuctioneer, sortMethod)
+	auctionCandidates = sortedByWorth(self.Task.MoviesAtAuctioneer)
 end
 
 
+-- bids up to AIEvaluate.MaxBid; licences we were outbid on are bid on
+-- again (also early in the day) while the next bid stays below it
 function JobBidAuctions:Tick()
-	local bid = 1
-	--TODO prevent bidding too early on
-	if self.Task.CurrentBudget < 0 then
-		--no money 
-		bid = 0
-	elseif math.random(10,16) >= getPlayer().hour then
-		--too early in the day
-		bid = 0
-	elseif self.Task.blocksCount < 24 then
-		--ensure base licence collection before bidding
-		bid = 0
-	end
-	if bid == 0 then
+	local player = getPlayer()
+	if self.Task.CurrentBudget < 0 or self.Task.blocksCount < 24 then
+		--no money or no base licence collection yet
 		self.Status = JOB_STATUS_DONE
 		return
 	end
+	-- bids early in the day are often outbid before the auction ends
+	local tooEarly = math.random(10,16) >= player.hour
 
-	local movies = self.Task.MoviesAtAuctioneer
-
-	--TODO: Check how many licences we need
-	for k,v in pairs(movies) do
-		local price = v:GetPrice(TVT.ME)
-		local auctionIndex = TVT.md_getAuctionProgrammeLicenceBlockIndex(v:GetId())
-		if bid == 1 and auctionIndex >= 0 then
+	for _, v in ipairs(auctionCandidates) do
+		local id = v:GetId()
+		local entry = licenceWorths[id]
+		local auctionIndex = TVT.md_getAuctionProgrammeLicenceBlockIndex(id)
+		if entry ~= nil and auctionIndex >= 0 then
 			local nextBid = TVT.md_GetAuctionProgrammeLicenceNextBid(auctionIndex)
 			local currentBidder = TVT.md_GetAuctionProgrammeLicenceHighestBidder(auctionIndex)
-			self:LogDebug("auction: " .. v:GetTitle() .."   price=" .. price .."  nextBid=" .. nextBid .. "  currentBidder=" .. currentBidder)
+			auctionMaxBids[id] = entry.maxBid
+			self:LogDebug("auction: " .. v:GetTitle() .. "  nextBid=" .. nextBid .. "  maxBid=" .. entry.maxBid .. "  currentBidder=" .. currentBidder)
 
-			if currentBidder ~= TVT.ME then
-				--TODO maybe pay higher price if you really want a licence
-				if (nextBid <= self.Task.CurrentBudget and nextBid < price) then
-					-- daily budget for good offers without direct need
-					if (nextBid <= self.Task.CurrentBargainBudget) then
-						--TODO genre bias analogous to movies
-						--TODO live only of sending on live time supported
-						if (v:GetAttractiveness() > 1) then
-							self:LogInfo("[Licence auction] placing bet for: " .. v:GetTitle() .. " (id=" .. v:GetId() .. ", price=" .. price ..", attractivity=" .. v:GetAttractiveness() .. ", quality=" ..v:GetQuality() ..")")
-							TVT.md_doBidAuctionProgrammeLicence(v:GetId())
-
-							self.Task:PayFromBudget(nextBid)
-							self.Task.CurrentBargainBudget = self.Task.CurrentBargainBudget - nextBid
-							bid = 0
-						else
-							self:LogDebug("[Licence auction] too low attractivity: " .. v:GetTitle() .. " (" .. v:GetId() .. ") - Price: " .. nextBid .." - Attractivity: " .. v:GetAttractiveness())
-						end
-					end
+			if currentBidder == TVT.ME then
+				outbidLicences[id] = nil
+			elseif tooEarly and not outbidLicences[id] then
+				-- wait
+			elseif entry.allowed ~= false and nextBid > 0 and nextBid <= entry.maxBid
+			       and nextBid <= self.Task.CurrentBudget and nextBid <= self.Task.CurrentBargainBudget then
+				self:LogInfo("[Licence auction] placing bet for: " .. v:GetTitle() .. " (id=" .. id .. ", bid=" .. nextBid .. ", max bid=" .. entry.maxBid .. ", worth=" .. math.floor(entry.worth) .. ")")
+				TVT.md_doBidAuctionProgrammeLicence(id)
+				if TVT.md_GetAuctionProgrammeLicenceHighestBidder(auctionIndex) == TVT.ME then
+					AIEvaluate.ReserveSlots(entry.used)
+					outbidLicences[id] = nil
+					self.Task:PayFromBudget(nextBid)
+					self.Task.CurrentBargainBudget = self.Task.CurrentBargainBudget - nextBid
 				end
-			else
-				bid = 0
 			end
 		end
 	end

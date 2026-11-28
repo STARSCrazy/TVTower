@@ -887,8 +887,11 @@ end
 
 
 function OnProgrammeLicenceAuctionGetOutbid(licence, bid, bidderID)
-	--todo
-	debugMsg("TODO: you have been outbid on auction: " .. licence.GetTitle())
+	debugMsg("Outbid on auction: " .. licence.GetTitle() .. " (bid " .. tostring(bid) .. ")")
+	-- go back and bid again while below our highest bid
+	if (aiIsActive) then
+		TaskMovieDistributor.OnOutbid(licence, tonumber(bid) or 0)
+	end
 end
 
 function OnProgrammeLicenceAuctionWin(licence, bid)

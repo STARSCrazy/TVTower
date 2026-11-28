@@ -24,6 +24,28 @@
 --   topicalityLoss(licence)             money lost by one broadcast
 --   imageFactor(licence) (optional)     image effect of the programme, 1 = neutral
 --   phase                               game phase ("early", "mid", "late")
+--
+-- buying and selling (LicenceWorth, MaxBid, SellWorth) also use:
+--   day                                 today
+--   slotClasses                         list of slot classes {hour,
+--                                       alternative, valueDay}: hour =
+--                                       representative hour, alternative =
+--                                       value per block of the owned licence
+--                                       filling the class anyway (0 = not
+--                                       covered), valueDay = day predicted for
+--   price(licence)                      price to pay now
+--   episodes(licence)                   broadcastable episodes (1 = single)
+--   canBroadcastAt(licence, day, hour) (optional) time limits (x-rated ...)
+--   liveSlot(licence) (optional)        the slot {day, hour, alternative} of
+--                                       a live licence, nil if none
+--   broadcastLimit(licence) (optional)  broadcasts left (-1/nil: no limit)
+--   topicalityRefresh(licence, maxTop) (optional) refresh per day
+--   licenceWeight(licence) (optional)   extra preference factor
+--   licence.topicality/maxTopicality/timesRun (luaLicence fields, optional)
+--   genreOf(licence) (optional)         genre for the personality weight
+--   targetGroupsOf(licence) (optional)  list of target groups (weights)
+--   sellPrice(licence)                  money a sale brings now
+--   keepHours                           hours a kept licence is valued at
 
 _G["AIEvaluate"] = {}
 
@@ -247,6 +269,306 @@ end
 function AIEvaluate.IsSlotImprovement(currentValue, newValue)
 	if newValue <= currentValue then return false end
 	return newValue - currentValue >= AIEvaluate.SLOT_IMPROVEMENT_THRESHOLD * math.abs(currentValue)
+end
+
+
+
+-- ===== BUYING AND SELLING LICENCES =====
+--
+-- A licence is bought once and broadcast several times. Its worth is the
+-- sum of the gains of its future broadcasts within LIFETIME_DAYS: each
+-- broadcast goes to the slot class where it adds most over what the AI
+-- owns for that class anyway (gap analysis over all broadcast hours), with
+-- the topicality following the engine rules (cut per broadcast, refresh
+-- per day, lower maximum after each broadcast). So the first runs usually
+-- go to prime time and later reruns to cheaper slots. Broadcasts within
+-- skill.planDays count fully, later ones are discounted per day (time and
+-- uncertainty). Plus what a later sale brings back, minus the price.
+
+-- share of the price a bought licence is counted to bring back later.
+-- Low on purpose: the AI rarely sells (minimum stock, see TaskArchive)
+-- and the money is tied up instead of building stations. Benches with
+-- 0.8: the AI hoarded licences (136 at day 27) and lost reach and share.
+AIEvaluate.RESALE_SHARE = 0.5
+-- share of today's sell price an own licence still brings when sold
+-- later: its topicality (and so its price) recovers between broadcasts,
+-- so keeping costs little. Benches: 0.8 here sold too many films that
+-- still filled slots (shares dropped).
+AIEvaluate.KEEP_RESALE_SHARE = 0.95
+-- days between two broadcasts of the same licence/episode (topicality
+-- needs that long to recover)
+AIEvaluate.RERUN_DAYS = 4
+-- broadcasts of one licence/episode counted at most, and the days ahead
+AIEvaluate.MAX_BROADCASTS = 4
+AIEvaluate.LIFETIME_DAYS = 21
+-- weight of a broadcast t days ahead: 1 within planDays, then this per day
+AIEvaluate.DISCOUNT_PER_DAY = 0.95
+-- maximum topicality lost after n broadcasts in total (engine:
+-- TProgrammeData.GetMaxTopicality, 0.6 x 5/12/22/37/57/72/82 %)
+AIEvaluate.MAX_TOPICALITY_LOSS = {0.03, 0.072, 0.132, 0.222, 0.342, 0.432, 0.492}
+-- a licence is bought only if its worth is at least this share of its
+-- price: money has other uses (stations, prime-time films later)
+AIEvaluate.MIN_WORTH_PER_MONEY = 0.5
+-- share of a licence's highest acceptable price (gross / (1 + minimum
+-- worth per money)) bid at most: base + per risk point
+-- (risk 1..10 -> 0.77..0.95)
+AIEvaluate.BID_SHARE_BASE = 0.75
+AIEvaluate.BID_SHARE_PER_RISK = 0.02
+-- how strongly genre/target group preferences of the personality scale
+-- the gain (0 = not at all, 1 = fully)
+AIEvaluate.PERSONALITY_WEIGHT_SHARE = 0.5
+
+
+-- topicality refresh per day (TProgrammeData.RefreshTopicality without
+-- the genre/flag modifiers)
+function AIEvaluate.RefreshPerDay(maxTopicality)
+	return (0.025 + 0.15 * (1.15 - maxTopicality)) * maxTopicality
+end
+
+
+local function maxTopicalityLoss(times)
+	if times <= 0 then return 0 end
+	local losses = AIEvaluate.MAX_TOPICALITY_LOSS
+	return losses[math.min(times, #losses)]
+end
+
+
+-- topicality at each of the given broadcast days (ascending, days from
+-- now): cut by TOPICALITY_CUT per broadcast, refreshed daily up to the
+-- maximum, which falls with each broadcast. refresh(maxTopicality)
+-- (optional) replaces RefreshPerDay. Returns a list of topicalities.
+function AIEvaluate.TopicalityPath(topicality, maxTopicality, timesBroadcasted, days, refresh)
+	refresh = refresh or AIEvaluate.RefreshPerDay
+	local result = {}
+	local times = timesBroadcasted or 0
+	local maxTop0 = maxTopicality + maxTopicalityLoss(times)
+	local top, day = topicality, days[1] or 0
+	for i, broadcastDay in ipairs(days) do
+		local currentMax = math.max(0.01, maxTop0 - maxTopicalityLoss(times))
+		for d = day + 1, broadcastDay do
+			top = math.min(currentMax, top + refresh(currentMax))
+		end
+		day = broadcastDay
+		result[i] = top
+		top = top * (1 - AIEvaluate.TOPICALITY_CUT)
+		times = times + 1
+	end
+	return result
+end
+
+
+-- weight of a broadcast t days ahead
+function AIEvaluate.BroadcastWeight(t, planDays)
+	if t < planDays then return 1 end
+	return AIEvaluate.DISCOUNT_PER_DAY ^ (t - planDays + 1)
+end
+
+
+-- preference of the personality for the licence (genre and target
+-- groups), damped by PERSONALITY_WEIGHT_SHARE; a weight, never a ban
+function AIEvaluate.PersonalityWeight(env, licence, personality)
+	if personality == nil then return 1 end
+	local weight = 1
+	local genre = nil
+	if env.genreOf then genre = env.genreOf(licence) end
+	if genre ~= nil and personality.genreWeights ~= nil then
+		weight = weight * (personality.genreWeights[genre] or 1)
+	end
+	if env.targetGroupsOf and personality.targetGroupWeights ~= nil then
+		local groups = env.targetGroupsOf(licence)
+		if groups ~= nil and #groups > 0 then
+			local sum = 0
+			for _, group in ipairs(groups) do sum = sum + (personality.targetGroupWeights[group] or 1) end
+			weight = weight * sum / #groups
+		end
+	end
+	return 1 + AIEvaluate.PERSONALITY_WEIGHT_SHARE * (weight - 1)
+end
+
+
+-- the broadcast days (from now) of each episode: first runs one per day,
+-- reruns every RERUN_DAYS (series: once all episodes ran), within
+-- LIFETIME_DAYS and MAX_BROADCASTS (or the licence's broadcast limit)
+function AIEvaluate.BroadcastPlan(episodes, firstDay, limit)
+	local interval = math.max(AIEvaluate.RERUN_DAYS, episodes)
+	local maxBroadcasts = AIEvaluate.MAX_BROADCASTS
+	if limit ~= nil and limit >= 0 then maxBroadcasts = math.min(maxBroadcasts, limit) end
+	local plan = {}
+	for episode = 1, episodes do
+		local days = {}
+		for k = 0, maxBroadcasts - 1 do
+			local day = firstDay + (episode - 1) + k * interval
+			if day >= AIEvaluate.LIFETIME_DAYS then break end
+			table.insert(days, day)
+		end
+		if #days > 0 then table.insert(plan, days) end
+	end
+	return plan
+end
+
+
+-- topicality ratio (now = 1) at each broadcast of the plan
+local function topicalityRatios(env, licence, days)
+	local topicality = licence.topicality or 1
+	local maxTopicality = licence.maxTopicality or topicality
+	local refresh = nil
+	if env.topicalityRefresh then
+		refresh = function(maxTop) return env.topicalityRefresh(licence, maxTop) end
+	end
+	local path = AIEvaluate.TopicalityPath(topicality, maxTopicality, licence.timesRun, days, refresh)
+	local ratios = {}
+	for k = 1, #days do
+		if topicality > 0 then ratios[k] = path[k] / topicality else ratios[k] = 1 end
+	end
+	return ratios
+end
+
+
+-- what owning the licence brings: the weighted gains of its future
+-- broadcasts (see above) times the personality weight, plus what a
+-- later sale brings back. Returns the gross value and the broadcasts
+-- {day (from now), hour, value, gain, slot, nearTerm}.
+function AIEvaluate.LicenceGrossValue(env, licence, personality, skill)
+	local blocks = math.max(1, env.blocks(licence) or 1)
+	local episodes = math.max(1, (env.episodes and env.episodes(licence)) or 1)
+	local planDays = math.max(1, (skill and skill.planDays) or 1)
+	local today = env.day or 0
+
+	-- value per block of a fresh broadcast in each class
+	local classValues = {}
+	for i, slot in ipairs(env.slotClasses or {}) do
+		local day = slot.valueDay or today
+		if env.canBroadcastAt == nil or env.canBroadcastAt(licence, day, slot.hour) then
+			classValues[i] = AIEvaluate.ProgrammeValue(env, licence, day, slot.hour, nil, personality, skill)
+		end
+	end
+
+	local live = env.liveSlot and env.liveSlot(licence)
+	local firstDay = 0
+	if live ~= nil then firstDay = math.max(0, live.day - today) end
+	local limit = env.broadcastLimit and env.broadcastLimit(licence)
+
+	local gain = 0
+	local used = {}
+	for _, days in ipairs(AIEvaluate.BroadcastPlan(episodes, firstDay, limit)) do
+		local ratios = topicalityRatios(env, licence, days)
+		for k, day in ipairs(days) do
+			local best = nil
+			if live ~= nil and k == 1 then
+				local value = AIEvaluate.ProgrammeValue(env, licence, live.valueDay or live.day, live.hour, nil, personality, skill)
+				best = { slot = live, value = value, gain = (value - (live.alternative or 0)) * blocks }
+			else
+				for i, slot in ipairs(env.slotClasses or {}) do
+					if classValues[i] ~= nil then
+						local value = classValues[i] * ratios[k]
+						local slotGain = (value - (slot.alternative or 0)) * blocks
+						if best == nil or slotGain > best.gain then best = { slot = slot, value = value, gain = slotGain } end
+					end
+				end
+			end
+			if best ~= nil and best.gain > 0 then
+				gain = gain + best.gain * AIEvaluate.BroadcastWeight(day, planDays)
+				table.insert(used, { day = day, hour = best.slot.hour, value = best.value, gain = best.gain, slot = best.slot, nearTerm = day < planDays })
+			end
+		end
+	end
+
+	local weight = AIEvaluate.PersonalityWeight(env, licence, personality)
+	if env.licenceWeight then weight = weight * env.licenceWeight(licence) end
+	return gain * weight + AIEvaluate.RESALE_SHARE * env.price(licence), used
+end
+
+
+-- what buying the licence for its price brings (> 0: worth buying)
+function AIEvaluate.LicenceWorth(env, licence, personality, skill)
+	local gross = AIEvaluate.LicenceGrossValue(env, licence, personality, skill)
+	return gross - env.price(licence)
+end
+
+
+-- whether a rated licence would be broadcast within the plan days
+-- (used: see LicenceGrossValue). A licence only worth something later
+-- is not bought now: the market keeps offering new licences, and
+-- buying ahead filled the archive (130+ licences by day 27 in benches,
+-- money missing for stations, planning cost per tick up)
+function AIEvaluate.HasNearTermUse(used)
+	for _, entry in ipairs(used or {}) do
+		if entry.nearTerm and (entry.gain or 0) > 0 then return true end
+	end
+	return false
+end
+
+
+-- whether a licence of that worth and price is worth buying
+function AIEvaluate.IsWorthBuying(worth, price)
+	return worth > 0 and worth >= AIEvaluate.MIN_WORTH_PER_MONEY * price
+end
+
+
+-- the highest bid for a gross value: a share of the highest price that
+-- still passes IsWorthBuying, more with a risky personality
+function AIEvaluate.MaxBidForGross(gross, personality)
+	local risk = (personality and personality.risk) or 5
+	local share = math.min(0.99, AIEvaluate.BID_SHARE_BASE + AIEvaluate.BID_SHARE_PER_RISK * risk)
+	return math.floor(math.max(0, gross) / (1 + AIEvaluate.MIN_WORTH_PER_MONEY) * share)
+end
+
+
+-- the highest bid for a licence in an auction (stays below its gross
+-- value, the price at which buying stops paying)
+function AIEvaluate.MaxBid(env, licence, personality, skill)
+	return AIEvaluate.MaxBidForGross(AIEvaluate.LicenceGrossValue(env, licence, personality, skill), personality)
+end
+
+
+-- licences sorted by worth per money (best first); entries
+-- {licence, worth, perMoney}
+function AIEvaluate.RankByWorthPerMoney(env, licences, personality, skill)
+	local ranked = {}
+	for _, licence in ipairs(licences) do
+		local worth = AIEvaluate.LicenceWorth(env, licence, personality, skill)
+		local price = math.max(1, env.price(licence))
+		table.insert(ranked, { licence = licence, worth = worth, perMoney = worth / price })
+	end
+	table.sort(ranked, function(a, b) return a.perMoney > b.perMoney end)
+	return ranked
+end
+
+
+-- a bought licence covers the classes of its near-term broadcasts: they
+-- are no gaps any more. used: the broadcasts from LicenceGrossValue
+function AIEvaluate.ReserveSlots(used)
+	for _, entry in ipairs(used or {}) do
+		if entry.nearTerm and entry.slot ~= nil then
+			entry.slot.alternative = math.max(entry.slot.alternative or 0, entry.value)
+		end
+	end
+end
+
+
+-- keeping vs selling an own licence: its next broadcasts at the best of
+-- env.keepHours (topicality path and discount as above) plus what a
+-- later sale brings back, minus what selling it now brings.
+-- < 0: selling pays more than keeping.
+function AIEvaluate.SellWorth(env, licence)
+	local blocks = math.max(1, env.blocks(licence) or 1)
+	local episodes = math.max(1, (env.episodes and env.episodes(licence)) or 1)
+	local best = 0
+	for _, hour in ipairs(env.keepHours or {}) do
+		local value = AIEvaluate.ProgrammeValue(env, licence, env.day, hour, nil, nil, nil)
+		if value > best then best = value end
+	end
+
+	local future = 0
+	local limit = env.broadcastLimit and env.broadcastLimit(licence)
+	for _, days in ipairs(AIEvaluate.BroadcastPlan(episodes, 0, limit)) do
+		local ratios = topicalityRatios(env, licence, days)
+		for k, day in ipairs(days) do
+			future = future + best * ratios[k] * blocks * AIEvaluate.BroadcastWeight(day, 1)
+		end
+	end
+	local sellPrice = env.sellPrice(licence)
+	return future + AIEvaluate.KEEP_RESALE_SHARE * sellPrice - sellPrice
 end
 
 

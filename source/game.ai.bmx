@@ -950,6 +950,29 @@ Type TLuaFunctions Extends TLuaFunctionsBase {_exposeToLua}
 	End Method
 
 
+	'helper for buying decisions: a programme of a licence offered on the
+	'market (movie agency, auction) or owned by this player, only to
+	'predict its audience (TVT.audiencePredictor) as if this player
+	'broadcast it. It is not added to any collection or plan.
+	'Series and collection headers use their first episode.
+	'Licences of other players are refused (hidden information).
+	Method CreateEvaluationBroadcastMaterial:TBroadcastMaterial(licence:TProgrammeLicence)
+		If Not licence Then Return Null
+		If licence.owner > 0 And licence.owner <> Self.ME Then Return Null
+		If licence.GetSubLicenceCount() > 0 Then licence = licence.GetSubLicenceAtIndex(0)
+		If Not licence Or Not licence.GetData() Then Return Null
+		If licence.owner > 0 And licence.owner <> Self.ME Then Return Null
+
+		Local programme:TProgramme = New TProgramme
+		programme.licence = licence
+		programme.data = licence.GetData()
+		programme.SetOwner(Self.ME)
+		programme.setMaterialType(TVTBroadcastMaterialType.PROGRAMME)
+		programme.setUsedAsType(TVTBroadcastMaterialType.PROGRAMME)
+		Return programme
+	End Method
+
+
 	Method GetProgrammeLicenceCount:Int()
 		Return GetPlayerProgrammeCollection(Self.ME).GetProgrammeLicenceCount()
 	End Method

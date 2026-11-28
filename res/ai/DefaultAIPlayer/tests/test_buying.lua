@@ -1,0 +1,324 @@
+-- Tests for value-based licence buying, auctions and selling
+-- (AIEvaluate.LicenceWorth/MaxBid/SellWorth and their use in
+-- TaskMovieDistributor/TaskArchive)
+
+LoadAIModule("CommonObjects")
+LoadAIModule("AIProfile")
+LoadAIModule("AIEvaluate")
+LoadAIModule("TaskMovieDistributor")
+LoadAIModule("TaskArchive")
+
+local GENRE_HORROR = 12
+
+
+-- a stub licence: attraction by hour, price; full topicality
+local function newLicence(id, attractionByHour, price, fields)
+	local licence = { Id = id, attraction = attractionByHour, loss = 0, blocks = 1, price = price,
+		episodes = 1, genre = 1, topicality = 1, maxTopicality = 1 }
+	for k, v in pairs(fields or {}) do licence[k] = v end
+	return licence
+end
+
+
+-- slot classes (night, morning, afternoon, early evening, prime) with the
+-- value per block of the owned licence filling them anyway (0 = gap)
+local function newClasses(alternatives)
+	local classes = {}
+	for _, hour in ipairs({2, 9, 14, 18, 20}) do
+		table.insert(classes, { hour = hour, alternative = (alternatives and alternatives[hour]) or 0 })
+	end
+	return classes
+end
+
+
+-- an env whose audience is "attraction at that hour x 1 million"
+local function newEnv(fields)
+	local env = {
+		day = 3,
+		me = 1,
+		memory = {},
+		phase = "mid",
+		moneyPerViewer = 0.1,
+		defaultStrength = function(hour) return 0.2 end,
+		potentialShare = function(day, hour) return 0.3 end,
+		getPastShare = function(playerID, day, hour) return -1 end,
+		blocks = function(licence) return licence.blocks end,
+		topicalityLoss = function(licence) return licence.loss end,
+		-- no image term: values are plain audience money
+		imageFactor = function(licence) return 0 end,
+		predict = function(licence, day, hour, prev, prevNews, opponents)
+			local attraction = licence.attraction[hour] or 0
+			return attraction * 1000000, nil
+		end,
+		price = function(licence) return licence.price end,
+		episodes = function(licence) return licence.episodes end,
+		genreOf = function(licence) return licence.genre end,
+		broadcastLimit = function(licence) return licence.limit end,
+		sellPrice = function(licence) return licence.price end,
+		keepHours = {14, 20},
+		slotClasses = newClasses()
+	}
+	for k, v in pairs(fields or {}) do env[k] = v end
+	return env
+end
+
+
+local function newSkill(planDays)
+	local skill = AISkill()
+	skill.planDays = planDays or 2
+	skill.mistakeRate = 0
+	return skill
+end
+
+
+local function newPersonality(risk)
+	local personality = AIPersonality()
+	personality.risk = risk or 5
+	return personality
+end
+
+
+
+-- the price counts: same value, cheaper licence -> more worth; the
+-- buying order follows worth per money, not the absolute worth
+function Test_WorthUsesPricePerValue()
+	local env = newEnv()
+	local cheap = newLicence(1, { [20] = 0.3 }, 100000)
+	local expensive = newLicence(2, { [20] = 0.3 }, 200000)
+	local worthCheap = AIEvaluate.LicenceWorth(env, cheap, newPersonality(), newSkill())
+	local worthExpensive = AIEvaluate.LicenceWorth(env, expensive, newPersonality(), newSkill())
+	assert(worthCheap > worthExpensive, "price ignored: " .. worthCheap .. " vs " .. worthExpensive)
+	-- the difference is the part of the price not coming back by a later sale
+	LuaTest.AssertNear(100000 * (1 - AIEvaluate.RESALE_SHARE), worthCheap - worthExpensive, 0.01, "price difference")
+
+	-- three times the value for four times the price comes later
+	local bigTicket = newLicence(3, { [20] = 0.9 }, 400000)
+	local worthBig = AIEvaluate.LicenceWorth(env, bigTicket, newPersonality(), newSkill())
+	assert(worthBig > worthCheap, "test setup: big ticket must have more absolute worth")
+	local ranked = AIEvaluate.RankByWorthPerMoney(env, { bigTicket, cheap }, newPersonality(), newSkill())
+	LuaTest.AssertEquals(cheap, ranked[1].licence, "best worth per money first")
+	LuaTest.AssertEquals(bigTicket, ranked[2].licence, "second")
+
+	-- no value at all: buying only costs
+	local useless = newLicence(4, {}, 100000)
+	assert(AIEvaluate.LicenceWorth(env, useless, newPersonality(), newSkill()) < 0, "a licence without value has negative worth")
+end
+
+
+-- gap analysis: without an own film for 20:00 a licence fitting 20:00 is
+-- worth more than when a good film is ready for that slot anyway
+function Test_GapRaisesWorth()
+	local film = newLicence(1, { [18] = 0.05, [20] = 0.3 }, 100000)
+
+	local gapEnv = newEnv({ slotClasses = newClasses({ [18] = 30000, [20] = 0 }) })
+	local fullEnv = newEnv({ slotClasses = newClasses({ [18] = 30000, [20] = 28000 }) })
+	local worthGap = AIEvaluate.LicenceWorth(gapEnv, film, newPersonality(), newSkill())
+	local worthFull = AIEvaluate.LicenceWorth(fullEnv, film, newPersonality(), newSkill())
+	assert(worthGap > worthFull, "gap ignored: " .. worthGap .. " vs " .. worthFull)
+	assert(worthGap > 0, "filling the gap pays: " .. worthGap)
+	assert(worthFull < 0, "no gap, little gain: " .. worthFull)
+
+	-- the first broadcast fills the gap; buying it closes the gap
+	local _, used = AIEvaluate.LicenceGrossValue(gapEnv, film, newPersonality(), newSkill())
+	LuaTest.AssertEquals(20, used[1].hour, "the gap hour")
+	LuaTest.AssertEquals(0, used[1].day, "right away")
+	AIEvaluate.ReserveSlots(used)
+	local worthAfter = AIEvaluate.LicenceWorth(gapEnv, film, newPersonality(), newSkill())
+	assert(worthAfter < worthGap, "a reserved class is no gap any more")
+
+	-- series: every episode is broadcast (first runs on following days)
+	local series = newLicence(2, { [20] = 0.3 }, 150000, { episodes = 10 })
+	local single = newLicence(3, { [20] = 0.3 }, 150000)
+	local grossSeries, seriesBroadcasts = AIEvaluate.LicenceGrossValue(newEnv(), series, newPersonality(), newSkill())
+	local grossSingle = AIEvaluate.LicenceGrossValue(newEnv(), single, newPersonality(), newSkill())
+	assert(#seriesBroadcasts > 10, "all episodes count: " .. #seriesBroadcasts)
+	assert(grossSeries > grossSingle, "ten episodes are worth more than one film")
+
+	-- live licences start at their live slot, even beyond the plan days
+	local live = newLicence(4, { [15] = 0.3, [20] = 0.3 }, 100000)
+	local liveEnv = newEnv({ liveSlot = function(licence)
+		if licence == live then return { day = 6, hour = 15, alternative = 0 } end
+		return nil
+	end })
+	local _, liveBroadcasts = AIEvaluate.LicenceGrossValue(liveEnv, live, newPersonality(), newSkill())
+	LuaTest.AssertEquals(15, liveBroadcasts[1].hour, "at the live hour")
+	LuaTest.AssertEquals(3, liveBroadcasts[1].day, "on the live day (3 days ahead)")
+end
+
+
+-- every broadcast hour counts, not only prime time: an afternoon slot
+-- without an owned fit raises the worth of an afternoon licence; in
+-- classic mode only the window hours are slot classes
+function Test_GapAcrossAllSlots()
+	local afternoonShow = newLicence(1, { [14] = 0.15, [20] = 0.15 }, 60000)
+	local uncovered = newEnv({ slotClasses = newClasses({ [14] = 0, [18] = 40000, [20] = 40000 }) })
+	local covered = newEnv({ slotClasses = newClasses({ [14] = 14000, [18] = 40000, [20] = 40000 }) })
+	local worthUncovered = AIEvaluate.LicenceWorth(uncovered, afternoonShow, newPersonality(), newSkill())
+	local worthCovered = AIEvaluate.LicenceWorth(covered, afternoonShow, newPersonality(), newSkill())
+	assert(worthUncovered > worthCovered, "afternoon gap ignored: " .. worthUncovered .. " vs " .. worthCovered)
+	assert(worthUncovered > 0, "filling the afternoon pays: " .. worthUncovered)
+	local _, used = AIEvaluate.LicenceGrossValue(uncovered, afternoonShow, newPersonality(), newSkill())
+	LuaTest.AssertEquals(14, used[1].hour, "goes to the afternoon")
+
+	-- 24h mode: the classes cover all 24 hours
+	TVT.Rules.IsClassicMode = function() return 0 end
+	local hours = 0
+	for _, class in ipairs(TaskMovieDistributor.SlotClasses()) do
+		hours = hours + class.hours
+		assert(class.hour >= 0 and class.hour <= 23, "representative hour")
+	end
+	LuaTest.AssertEquals(24, hours, "24h mode: all hours")
+
+	-- classic mode: one class per window hour (here 18-23)
+	TVT.Rules.IsClassicMode = function() return 1 end
+	TVT.Rules.IsBroadcastHour = function(hour) if hour >= 18 and hour <= 23 then return 1 end return 0 end
+	TVT.Rules.GetEveningHourCount = function() return 6 end
+	local classic = TaskMovieDistributor.SlotClasses()
+	LuaTest.AssertEquals(6, #classic, "classic: window hours")
+	for i, class in ipairs(classic) do
+		LuaTest.AssertEquals(17 + i, class.hour, "classic class hour")
+		LuaTest.AssertEquals(1, class.hours, "one hour per class")
+	end
+end
+
+
+-- a licence is bought once and broadcast several times: a licence whose
+-- topicality recovers (reruns) at a moderate price beats a slightly
+-- better one-shot licence at a higher price; reruns move to cheaper slots
+-- as topicality drops
+function Test_RerunValueCounts()
+	local env = newEnv()
+	local rerunnable = newLicence(1, { [20] = 0.3 }, 200000)
+	local oneShot = newLicence(2, { [20] = 0.33 }, 260000, { limit = 1 })
+	local worthRerun = AIEvaluate.LicenceWorth(env, rerunnable, newPersonality(), newSkill())
+	local worthOneShot = AIEvaluate.LicenceWorth(env, oneShot, newPersonality(), newSkill())
+	assert(worthRerun > worthOneShot, "reruns ignored: " .. worthRerun .. " vs " .. worthOneShot)
+	local _, broadcasts = AIEvaluate.LicenceGrossValue(env, rerunnable, newPersonality(), newSkill())
+	assert(#broadcasts >= 3, "several broadcasts counted: " .. #broadcasts)
+	local _, oneBroadcast = AIEvaluate.LicenceGrossValue(env, oneShot, newPersonality(), newSkill())
+	LuaTest.AssertEquals(1, #oneBroadcast, "broadcast limit")
+	-- later broadcasts are worth less (topicality, discount)
+	assert(broadcasts[#broadcasts].value < broadcasts[1].value, "reruns have less topicality")
+
+	-- slow topicality refresh: prime first, the later reruns go to the afternoon
+	local film = newLicence(3, { [14] = 0.15, [20] = 0.5 }, 200000)
+	local slowEnv = newEnv({
+		slotClasses = newClasses({ [20] = 25000 }),
+		topicalityRefresh = function(licence, maxTopicality) return 0.02 end
+	})
+	local _, path = AIEvaluate.LicenceGrossValue(slowEnv, film, newPersonality(), newSkill())
+	LuaTest.AssertEquals(20, path[1].hour, "first run in prime time")
+	LuaTest.AssertEquals(14, path[#path].hour, "late rerun in the afternoon")
+
+	-- the engine topicality rules: cut per broadcast, daily refresh, lower maximum
+	local tops = AIEvaluate.TopicalityPath(1, 1, 0, {0, 1, 8})
+	LuaTest.AssertNear(1, tops[1], 0.0001, "fresh")
+	assert(tops[2] < 0.8, "one day after a broadcast still cut: " .. tops[2])
+	assert(tops[3] > tops[2] and tops[3] <= 0.97 + 0.0001, "refreshed up to the lower maximum: " .. tops[3])
+end
+
+
+-- genres are weighted by the personality, never banned at random
+function Test_NoRandomGenreBan()
+	local job = LuaTest.NewInstance(JobBuyMovies, { LogLevel = LOG_OFF })
+	local horror = {
+		GetId = function() return 77 end,
+		GetGenre = function() return GENRE_HORROR end
+	}
+	TaskMovieDistributor.ForgetWorths()
+	TaskMovieDistributor.RememberWorth(77, { worth = 150000, gross = 250000, perMoney = 1.5, allowed = true, used = { { nearTerm = true, gain = 1000 } } })
+
+	-- the old code skipped 75 % of all horror films; a random source
+	-- returning its maximum triggered every ban
+	local oldRandom = math.random
+	math.random = function(m, n)
+		if n ~= nil then return n end
+		if m ~= nil then return m end
+		return 0.999
+	end
+	local ok, result = pcall(function() return job:shouldBuyMovie(horror) end)
+	math.random = oldRandom
+	assert(ok, tostring(result))
+	LuaTest.AssertEquals(1, result, "horror with positive worth is bought")
+
+	TaskMovieDistributor.RememberWorth(77, { worth = -1, gross = 99000, perMoney = -0.00001, allowed = true })
+	LuaTest.AssertEquals(0, job:shouldBuyMovie(horror), "negative worth is not bought")
+	-- money has other uses: a tiny worth for the price is not enough
+	TaskMovieDistributor.RememberWorth(77, { worth = 1000, gross = 101000, perMoney = 0.01, allowed = true })
+	LuaTest.AssertEquals(0, job:shouldBuyMovie(horror), "worth below the minimum per money")
+	-- worth only in later weeks: buy later
+	TaskMovieDistributor.RememberWorth(77, { worth = 150000, gross = 250000, perMoney = 1.5, allowed = true, used = { { nearTerm = false, gain = 1000 } } })
+	LuaTest.AssertEquals(0, job:shouldBuyMovie(horror), "no use within the plan days")
+	TaskMovieDistributor.ForgetWorths()
+
+	-- the genre weight of the personality scales the gain
+	local env = newEnv()
+	local film = newLicence(1, { [20] = 0.3 }, 150000, { genre = GENRE_HORROR })
+	local neutral = newPersonality()
+	local horrorFan = newPersonality()
+	horrorFan.genreWeights[GENRE_HORROR] = 1.5
+	local horrorHater = newPersonality()
+	horrorHater.genreWeights[GENRE_HORROR] = 0.5
+	local worthNeutral = AIEvaluate.LicenceWorth(env, film, neutral, newSkill())
+	assert(AIEvaluate.LicenceWorth(env, film, horrorFan, newSkill()) > worthNeutral, "liked genre worth more")
+	local worthHater = AIEvaluate.LicenceWorth(env, film, horrorHater, newSkill())
+	assert(worthHater < worthNeutral, "disliked genre worth less")
+	-- a weight, not a ban: a disliked genre still has a value
+	local grossHater = AIEvaluate.LicenceGrossValue(env, film, horrorHater, newSkill())
+	assert(grossHater > 150000 * AIEvaluate.RESALE_SHARE, "disliked genre keeps a gain")
+end
+
+
+-- the highest bid stays below the break-even price (price + worth); a
+-- more risky personality goes closer to it
+function Test_MaxBidBelowWorth()
+	local env = newEnv()
+	local film = newLicence(1, { [20] = 0.5 }, 100000)
+	local skill = newSkill()
+	local worth = AIEvaluate.LicenceWorth(env, film, newPersonality(5), skill)
+	local breakEven = film.price + worth
+
+	local careful = AIEvaluate.MaxBid(env, film, newPersonality(3), skill)
+	local risky = AIEvaluate.MaxBid(env, film, newPersonality(8), skill)
+	assert(careful < breakEven, "careful bid " .. careful .. " not below break-even " .. breakEven)
+	assert(risky < breakEven, "risky bid " .. risky .. " not below break-even " .. breakEven)
+	assert(risky > careful, "risk raises the bid: " .. risky .. " vs " .. careful)
+	-- auctions start at 75 % of the price
+	assert(careful > 0.75 * film.price, "a licence with worth gets bids")
+	-- buying at the highest bid still passes the worth-per-money minimum
+	local gross = AIEvaluate.LicenceGrossValue(env, film, newPersonality(8), skill)
+	assert(AIEvaluate.IsWorthBuying(gross - risky, risky), "highest bid still worth buying")
+	LuaTest.AssertEquals(math.floor(careful), careful, "bids are whole money")
+
+	-- no value: the bid stays below what a sale brings back
+	local useless = newLicence(2, {}, 100000)
+	assert(AIEvaluate.MaxBid(env, useless, newPersonality(8), skill) < 100000 * AIEvaluate.RESALE_SHARE, "no value, low bid")
+end
+
+
+-- worn out (low topicality, so few viewers) and expensive: selling beats
+-- keeping; a fresh licence with viewers is kept
+function Test_SellWhenWornOut()
+	local env = newEnv()
+	local fresh = newLicence(1, { [14] = 0.1, [20] = 0.3 }, 100000, { loss = 4000 })
+	local wornOut = newLicence(2, { [14] = 0.01, [20] = 0.02 }, 100000, { loss = 1000, topicality = 0.3, maxTopicality = 0.4, timesRun = 6 })
+	local keepFresh = AIEvaluate.SellWorth(env, fresh)
+	local keepWornOut = AIEvaluate.SellWorth(env, wornOut)
+	assert(keepFresh > 0, "fresh licence is kept: " .. keepFresh)
+	assert(keepWornOut < 0, "worn out licence is sold: " .. keepWornOut)
+
+	-- the best of the keep hours counts
+	local dayShow = newLicence(3, { [14] = 0.3, [20] = 0.01 }, 100000)
+	assert(AIEvaluate.SellWorth(env, dayShow) > 0, "a good daytime licence is kept")
+
+	-- among candidates the most negative is chosen
+	local job = LuaTest.NewInstance(JobSellMovies, { LogLevel = LOG_OFF })
+	local cheapWornOut = newLicence(4, { [14] = 0.01, [20] = 0.02 }, 20000, { topicality = 0.3, maxTopicality = 0.4, timesRun = 6 })
+	local movies = {
+		{ Title = "fresh", sellWorth = keepFresh },
+		{ Title = "worn", sellWorth = keepWornOut },
+		{ Title = "cheap", sellWorth = AIEvaluate.SellWorth(env, cheapWornOut) }
+	}
+	LuaTest.AssertEquals("worn", job:FindLicenceToSell(movies).Title, "most negative sell worth")
+	LuaTest.AssertEquals(nil, job:FindLicenceToSell({ movies[1] }), "nothing to sell")
+end

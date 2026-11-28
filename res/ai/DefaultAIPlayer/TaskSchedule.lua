@@ -455,7 +455,10 @@ function TaskSchedule:GetEvaluationEnv()
 		audienceCorrection = function(hour) return AIEvaluate.AudienceCorrection(task, hour) end
 	}
 
-	-- broadcast: broadcast material or "luaLicence" (cached, no audience flow)
+	-- broadcast: broadcast material or "luaLicence" (cached, no audience flow).
+	-- A luaLicence with "market" set is not (necessarily) owned: an offer of
+	-- the movie agency/auction or a series header, see
+	-- TaskMovieDistributor.WrapLicence
 	env.predict = function(broadcast, day, hour, prev, prevNews, opponents)
 		local entries = nil
 		if type(broadcast) == "table" then
@@ -466,7 +469,11 @@ function TaskSchedule:GetEvaluationEnv()
 				local cached = entries[day]
 				if cached ~= nil then return cached.total, cached.audience end
 			end
-			broadcast = TVT.CreateBroadcastMaterialFromSource(broadcast.licence)
+			if broadcast.market then
+				broadcast = TVT.CreateEvaluationBroadcastMaterial(broadcast.licence)
+			else
+				broadcast = TVT.CreateBroadcastMaterialFromSource(broadcast.licence)
+			end
 		end
 
 		local total, audience = 0, nil
@@ -1475,6 +1482,8 @@ end
 -- the given strengths (playerID -> average attraction)
 function TaskSchedule:RunAudiencePrediction(broadcast, day, hour, block, previousBroadcastAttraction, previousNewsBroadcastAttraction, opponents)
 	if block == nil then block = 1; end
+	-- other tasks (buying, archive) predict before this task ever ran
+	if self.Player == nil then self.Player = getPlayer() end
 
 	if self.Player.LastStationMapMarketAnalysis == 0 or TVT.audiencePredictor.GetMarketCount() == 0 then
 		TVT.audiencePredictor.RefreshMarkets()

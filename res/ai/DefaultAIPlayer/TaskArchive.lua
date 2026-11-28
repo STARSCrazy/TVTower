@@ -117,11 +117,12 @@ function JobSellMovies:Tick()
 				vm = newarchivedMovie(m)
 				self:LogTrace("# found "..vm.Title.." (guid="..vm.GUID.."  id="..vm.Id.."), planned: "..tostring(vm.planned))
 				if table.contains(toSell, vm.referenceId) then
-					if (vm.relativeTopicality > 0.95 or vm.maxTopicality < 0.35) then
+					if (vm.relativeTopicality > 0.95 or vm.maxTopicality < 0.35) and vm.planned <= 0 then
 						self:LogInfo("  placing "..vm.Title.." (max topicality "..vm.maxTopicality.. ", times run " ..vm.timesRun ..") into suitcase for selling")
 						table.insert(case, vm)
 					end
-				elseif vm.timesRun > 0 then
+				elseif vm.timesRun > 0 and vm.planned <= 0 then
+					-- planned licences stay (selling one leaves a gap in the plan)
 					table.insert(movies,vm)
 				end
 			end
@@ -136,33 +137,34 @@ function JobSellMovies:Tick()
 		end
 	end
 
+	-- keep a minimum stock of licences for all slots of the day
 	local receivers = self.Task.Player.totalReceivers
-	local performanceThreshold = 0.17
 	local minLicenceCount = 50
 	if receivers == nil then
 		-- should not happen
 	elseif receivers < 2300000 then
 		minLicenceCount = 25
-		performanceThreshold = 0.07
 	elseif receivers < 4700000 then
 		minLicenceCount = 35
-		performanceThreshold = 0.1
 	end
 
 	local newLicenceToSell = nil
 
-	--check if licence should be sold
-	if toSellCount < 2 then
-		--sell low performance licences regardless of total licence count
-		newLicenceToSell = self:getLowPerformanceLicenceToSell(movies, performanceThreshold)
-	end
-
-	if (newLicenceToSell == nil and table.count(movies) - toSellCount > minLicenceCount) then
-		newLicenceToSell = self:determineLicenceToSell(movies, toSell)
+	-- sell the licence whose sale brings more than keeping it
+	-- (AIEvaluate.SellWorth < 0), at most two pending sales
+	if toSellCount < 2 and table.count(movies) - toSellCount > minLicenceCount then
+		local env = self:GetSellEnv()
+		for _, vm in ipairs(movies) do
+			local luaLicence = TaskMovieDistributor.WrapLicence(vm.licence, false, true)
+			if luaLicence ~= nil then
+				vm.sellWorth = AIEvaluate.SellWorth(env, luaLicence)
+			end
+		end
+		newLicenceToSell = self:FindLicenceToSell(movies)
 	end
 
 	if newLicenceToSell ~= nil then
-		self:LogInfo("mark worst licence for selling: "..newLicenceToSell.Title)
+		self:LogInfo("mark worst licence for selling: "..newLicenceToSell.Title .. " (sell worth " .. math.floor(newLicenceToSell.sellWorth) .. ")")
 		table.insert(toSell, newLicenceToSell.referenceId)
 
 		local childCount =  newLicenceToSell.licence:GetSubLicenceCount()
@@ -210,57 +212,38 @@ function JobSellMovies:Tick()
 	end
 end
 
-function JobSellMovies:getLowPerformanceLicenceToSell(movies, threshold)
-	local performanceStats = getPlayer().Stats.PerformanceData
-	if performanceStats~=nil then
-		local worstQuote = 25
-		local worstLicence = nil
-		for i=1, #movies do
-			local movie = movies[i]
-			local ref = movie.referenceId
-			local data = performanceStats.idToDataMap[ref]
-			if data ~=nil then
-				if data.worst < worstQuote then
-					worstQuote = data.worst
-					worstLicence = movie
-				end
-			end
-		end
-		if worstQuote < threshold then
-			self:LogDebug("worst licence (quote) ".. worstLicence.Title .. " quote: " .. worstQuote)
-			return worstLicence
-		end
+-- the AIEvaluate env for SellWorth: the schedule's evaluation env plus
+-- sell prices and the hours a kept licence is valued at (a module local
+-- is not needed: it is built and used within one tick)
+function JobSellMovies:GetSellEnv()
+	local player = getPlayer()
+	local base = player.TaskList[_G["TASK_SCHEDULE"]]:GetEvaluationEnv()
+	local env = setmetatable({}, { __index = base })
+	env.day = TVT.GetDay()
+	env.sellPrice = function(luaLicence) return luaLicence.header.GetSellPrice(TVT.ME) end
+	env.episodes = function(luaLicence) return luaLicence.episodes end
+	env.broadcastLimit = function(luaLicence) return luaLicence.broadcastLimit end
+	env.keepHours = {}
+	if IsClassicMode() then
+		for _, class in ipairs(TaskMovieDistributor.SlotClasses()) do table.insert(env.keepHours, class.hour) end
+	else
+		env.keepHours = {14, 20}
 	end
-	return nil
+	return env
 end
 
-function JobSellMovies:determineLicenceToSell(movies)
-	local licenceToSell = nil
-	local rnd = math.random(0,100)
 
-	if rnd > 50 then
-		local sortMethod = function(a, b)
-			return a.quality < b.quality
-		end
-		table.sort(movies, sortMethod)
-		local worstLicence = table.first(movies)
-		self:LogDebug("worst licence (quality) ".. worstLicence.Title .."; planned "..worstLicence.planned )
-	
-		if worstLicence.timesRun >= 7 then
-			licenceToSell = worstLicence
-		end
-	else
-		local sortMethod = function(a, b)
-			return a.maxTopicality < b.maxTopicality
-		end
-		table.sort(movies, sortMethod)
-		local worstLicence = table.first(movies)
-		self:LogDebug("worst licence (maxTopicality)".. worstLicence.Title .."; planned "..worstLicence.planned )
-	
-		if worstLicence.maxTopicality < 0.25 then
-			licenceToSell = worstLicence
+-- the archived licence with the most negative sell worth, nil if keeping
+-- pays for all. movies: entries with "sellWorth"
+function JobSellMovies:FindLicenceToSell(movies)
+	local worst = nil
+	for _, movie in ipairs(movies) do
+		if movie.sellWorth ~= nil and movie.sellWorth < 0 and (worst == nil or movie.sellWorth < worst.sellWorth) then
+			worst = movie
 		end
 	end
-
-	return licenceToSell
+	if worst ~= nil then
+		self:LogDebug("worst licence (sell worth) " .. worst.Title .. " " .. math.floor(worst.sellWorth))
+	end
+	return worst
 end
