@@ -355,3 +355,46 @@ Vermögen gegen Task 5: 5,69 zu 4,00 Mio. an Tag 28.
 Bestand an Tag 28: 114 zu 101 Lizenzen inklusive Folgen.
 
 Offen sind hard gegen normal und das Ziel von +20 % Rechenzeit.
+
+## Task 6, Korrekturrunde 2
+
+Commits fb4ce4bb, 73776f6c; `evaluate.py --per-metric` in 5b1aba92.
+
+**Änderungen**
+- **Betty als Gewicht.** `AIEvaluate.BettyPoints` bildet die Engine-Formel `TBetty.CalculateProgrammeScore` nach. Sie nutzt nur Fakten der Lizenz selbst: Erotik, Frauen-Zielgruppe, Paid, Trash, Kultur × Qualität, Live und Blöcke.
+  - `BettyWeight` = 1 + 0,025 × Imagegewicht (Persönlichkeit und Phase) × Punkte, begrenzt auf 0,3–1,5.
+  - Es ersetzt die festen Faktoren für Erotik (0,2) und Kultur (1,3). Es bleibt ein Gewicht, kein Verbot.
+- **Abdeckung.** `COVERAGE_DAYS = 2` gilt für alle Skills. planDays bestimmt nur noch den Horizont der vollen Gewichtung.
+- **Geldreserve.**
+  - Reserve = 0,5 Tage Fixkosten + 0,02 × Expansionsdrang × Geld.
+  - Händlerkäufe und Auktionen kaufen nur, wenn danach die Reserve übrig bleibt, also nie auf Kredit.
+  - Der erste Ansatz (2 Tage + 0,03) hat ab Tag 10 fast alle Käufe blockiert: −1,4 an Tag 28. Deshalb wurde die Reserve gesenkt.
+- **Re-Review.**
+  - Der Mindestbestand im Archiv zählt nur Lizenzen der obersten Ebene.
+  - Pro Besuch gibt es höchstens einen Verkauf je gedeckter Slot-Klasse.
+  - Die tote Kapazitätslogik ist entfernt.
+  - Die Schleife über `toSell[0]` ist korrigiert.
+- **Verworfen.** Doppelt so starke Betty-Gewichte haben Betty nicht verbessert, kosteten aber Score.
+
+**Tests**
+- RED: 39 Tests, 5 fehlgeschlagen.
+- GREEN: 39 Tests, 0 fehlgeschlagen. BlitzMax: 110 Tests, davon 11 alte Fehler.
+
+**Serien** (-Parallel 6, Score-Differenz)
+
+| Vergleich | Tag 7 | Tag 14 | Tag 28 |
+|---|---|---|---|
+| gegen Referenz (24 × 28) | – | −0,386 ± 0,302, signifikant | −0,117, nicht signifikant |
+| hart gegen normal (24 × 14) | −0,356, signifikant | −0,115, nicht signifikant | – |
+| gegen task5 (24 × 28) | – | −0,137, nicht signifikant | −0,145, nicht signifikant |
+
+- **aiTickMs an Tag 28:** +20 % gegenüber task5 (0,489 zu 0,408). Das ist genau an der Grenze.
+- **Geld:** gleichauf mit der Referenz (−18k statt −146k).
+- **bettyLove:** Fast der ganze Rückstand kommt daher (−0,19 bis −0,22 Score, signifikant, überall). Ohne Betty lägen alle Vergleiche im Rauschen.
+- **Absturz:** ein Absturz in der Serie hart gegen normal (Lauf 16). Ursache ist die Engine (Sound-Manager-TreeMap), nicht die KI.
+
+**Offen: Betty**
+
+Der Betty-Rückstand hängt nicht an der Kaufentscheidung, denn das Lizenzgewicht wirkt nicht. Wahrscheinlich liegt die Ursache im gesendeten Programm-Mix (Task 5, ProgrammeValue ohne Betty-Term) oder in den Nachrichten.
+
+Nächster Schritt: Betty-Punkte pro gesendetem Programm mitschreiben, task5 gegen t6.
