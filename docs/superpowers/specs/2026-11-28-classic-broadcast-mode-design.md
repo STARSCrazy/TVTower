@@ -27,8 +27,8 @@ Aus der Analyse von `MTV.EXE` mit decovery (Arbeitsordner `D:\AIPC\madtv-decover
 
 1. Neue Spielregel „Sendemodus": `24h` (Standard) oder `Klassisch`.
 2. Klassisch: Arbeitstag 17:00–01:00, Sendungen 18:00–01:00 (Slots 18–23 und 0 = 7 Stunden).
-3. Um 01:00: Feierabend-Bildschirm, alle Figuren gehen heim, die Nacht läuft im Hintergrund
-   durch, um 17:00 stehen alle Spieler in ihrem eigenen Büro.
+3. Um 01:00: alle Figuren laufen sichtbar aus dem Haus, Feierabend-Bildschirm, die Nacht läuft im Hintergrund
+   durch, um 17:00 kommen alle herein und gehen zuerst zu ihrem Chef.
 4. Stunden außerhalb des Fensters sind saubere **Sendepause**: keine Strafe, kein Imageverlust,
    kein Ärger mit dem Chef, kein „Sendeausfall" in der Statistik.
 5. Der Programmplaner zeigt die Pause-Stunden gesperrt; man kann dort nichts planen.
@@ -92,10 +92,10 @@ Sekunden. Der genaue Faktor ist Sache des Builders (siehe unten).
 - Optionaler DEV.xml-Schlüssel über `AssignFromData` für Tests (Builder entscheidet).
 
 ### Spielstart
-- Klassisch: Neues Spiel startet an Tag 1 um 17:00 statt 00:00. Die Spielerfiguren stehen in
-  ihrem Büro (heute laufen sie von außen zur Nachrichtenraum-Tür, `game.game.bmx:843-859`;
-  die Büro-Variante ist dort auskommentiert). Das Startprogramm (`game.game.bmx:1081-1129`)
-  landet im ersten Sende-Slot (18:00).
+- Klassisch: Neues Spiel startet an Tag 1 um 17:00 statt 00:00. Die Spielerfiguren kommen
+  von außen herein und gehen zum eigenen Chef (heute laufen sie zur Nachrichtenraum-Tür,
+  `game.game.bmx:843-859`), siehe „Feierabend um 01:00", Schritt 4–5. Das Startprogramm
+  (`game.game.bmx:1081-1129`) landet im ersten Sende-Slot (18:00).
 
 ### Programmplaner im Klassik-Modus (Entscheidung Manuel)
 - Eine Planer-Seite = **ein Sendeabend**: 18–23 Uhr von Tag D plus 0 Uhr von Tag D+1, alles
@@ -130,17 +130,30 @@ Sekunden. Der genaue Faktor ist Sache des Builders (siehe unten).
 - Ingame-Anzeige: Statt Ausfallbild ein Sendepause-Hinweis (`game.ingameinterface.bmx:512/878`).
 
 ### Feierabend um 01:00
-- Wenn das Fenster endet: Feierabend-Bildschirm, Eingaben gesperrt.
-- Alle Räume werden sauber verlassen (`AbortScreenActions`, `LeaveRoom(True)`,
-  Fahrstuhl verlassen inkl. `RemoveRouteOfPlayer`). Offene Dialoge, gezogene Objekte und
-  Koffer-Aktionen werden abgebrochen wie beim erzwungenen Verlassen.
-- Spielerfiguren verlassen das Haus bzw. werden ausgeblendet. NPCs (Hausmeister, Boten,
-  Terroristen, Gerichtsvollzieher) laufen normal weiter; ihre Aufträge dürfen nicht verloren
-  gehen.
-- Die Nacht läuft im Schnelldurchlauf bis 17:00. Mitternachts-Abrechnung passiert dabei wie
-  gewohnt.
-- Um 17:00: Spieler stehen im eigenen Büro, Spiel läuft mit der vorher eingestellten
-  Geschwindigkeit weiter.
+Ablauf wie im Original, mit sichtbarer Animation (Ergänzung Manuel):
+
+1. **01:00 Sendeschluss.** Eingaben gesperrt. Alle Räume werden sauber verlassen
+   (`AbortScreenActions`, `LeaveRoom(True)`). Offene Dialoge, gezogene Objekte und
+   Koffer-Aktionen werden abgebrochen wie beim erzwungenen Verlassen.
+2. **Rauslaufen.** Alle Spielerfiguren laufen sichtbar aus dem Gebäude (Fahrstuhl/Flur zum
+   Ausgang, wie entlassene Spieler heute: `game.game.bmx:488-525`). Die Uhr steht dabei still,
+   damit nichts gesendet wird und keine Zeit verloren geht. Hängt eine Figur fest
+   (Fahrstuhl, Weg blockiert), wird sie nach einer Zeitgrenze ausgeblendet.
+3. **Nacht.** Feierabend-Bildschirm, Schnelldurchlauf bis 17:00. NPCs (Hausmeister, Boten,
+   Terroristen, Gerichtsvollzieher) laufen normal weiter; ihre Aufträge dürfen nicht verloren
+   gehen. Die Mitternachts-Abrechnung passiert dabei wie gewohnt.
+4. **17:00 Arbeitsbeginn.** Alle Spielerfiguren kommen sichtbar zur Tür herein und gehen
+   **zuerst zu ihrem eigenen Chef**. Die Uhr steht still, bis die Figur angekommen ist.
+5. **Gespräch beim Chef.** Beim menschlichen Spieler öffnet sich der Chef-Raum mit seinem
+   Tagesgespräch (Lob/Tadel zum Vorabend, Störungen, Hinweise). Erst danach ist der Spieler frei.
+   Die Uhr läuft ab dem Moment, in dem das Gespräch startet. KI-Figuren gehen ebenso zum Chef;
+   die KI bekommt danach das Ereignis „Arbeitstag beginnt".
+6. Das Spiel läuft mit der vorher eingestellten Geschwindigkeit weiter.
+
+Spielstart im Klassik-Modus folgt demselben Ablauf ab Schritt 4 (hereinkommen, zum Chef).
+
+Ob die Uhr in Schritt 2 und 4 wirklich anhält oder nur sehr langsam läuft, entscheidet der
+Builder; wichtig ist, dass um 01:00 nichts mehr und vor 18:00 noch nichts gesendet wird.
 
 ### Dinge, die heute in die Nacht fallen
 - **Betty** ist nur 09–16 Uhr offen (`game.roomhandler.betty.bmx:98-104`). Klassisch: während des
