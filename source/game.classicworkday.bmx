@@ -25,7 +25,9 @@ Type TClassicWorkday
 	'take 57600 / 6000 = 9.6 s real time at 60 updates per second
 	'(about 1.7 game minutes per update, so no single update stalls)
 	Const NIGHT_TIME_FACTOR:Int = 6000
-	'fallbacks (ms real time):
+	'fallbacks (ms real time - wall clock, so they keep running while
+	'the game is paused or the escape menu is open; a long pause ends
+	'the walk animation early):
 	'figures still inside after this time get hidden (eg. stuck at
 	'the elevator) so the night can begin
 	Const LEAVING_TIMEOUT:Int = 20000

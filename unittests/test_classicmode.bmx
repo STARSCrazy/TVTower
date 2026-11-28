@@ -929,7 +929,18 @@ Type ClassicModeDayTest Extends TTest
 		assertEqualsL(GetTime(3, 18, 0), TGame.GetClassicStartSlotTime(GetTime(3, 17, 0)), "17:00 -> 18:00")
 		assertEqualsL(GetTime(3, 18, 0), TGame.GetClassicStartSlotTime(GetTime(3, 18, 4)), "18:04 -> 18:00")
 		assertEqualsL(GetTime(3, 19, 0), TGame.GetClassicStartSlotTime(GetTime(3, 18, 5)), "18:05 -> 19:00")
-		assertEqualsL(GetTime(4, 0, 0), TGame.GetClassicStartSlotTime(GetTime(3, 23, 30)), "23:30 -> 0:00 next day")
+		assertEqualsL(GetTime(4, 0, 0), TGame.GetClassicStartSlotTime(GetTime(3, 23, 30), 1), "23:30 -> 0:00 next day (1 block)")
 		assertEqualsL(GetTime(4, 18, 0), TGame.GetClassicStartSlotTime(GetTime(4, 0, 30)), "0:30 -> 18:00")
+	End Method
+
+	'all blocks of the opening show must fit into the broadcast window
+	Method TestClassicStartProgrammeSlotMultiBlock() { test }
+		SetClassic()
+		assertEqualsL(GetTime(3, 18, 0), TGame.GetClassicStartSlotTime(GetTime(3, 17, 0), 5), "17:00, 5 blocks -> 18:00")
+		assertEqualsL(GetTime(3, 19, 0), TGame.GetClassicStartSlotTime(GetTime(3, 18, 30), 5), "18:30, 5 blocks -> 19:00")
+		assertEqualsL(GetTime(4, 18, 0), TGame.GetClassicStartSlotTime(GetTime(3, 20, 30), 5), "20:30, 5 blocks -> next evening")
+		assertEqualsL(GetTime(4, 18, 0), TGame.GetClassicStartSlotTime(GetTime(3, 23, 30), 4), "23:30, 4 blocks -> next evening")
+		'restart of a bankrupt player at the midnight check
+		assertEqualsL(GetTime(4, 18, 0), TGame.GetClassicStartSlotTime(GetTime(4, 0, 0), 4), "0:00, 4 blocks -> 18:00 same day")
 	End Method
 End Type

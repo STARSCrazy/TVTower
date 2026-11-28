@@ -1159,7 +1159,7 @@ endrem
 		Local playerCollection:TPlayerProgrammeCollection = GetPlayerProgrammeCollection(playerID)
 		Local playerPlan:TPlayerProgrammePlan = GetPlayerProgrammePlan(playerID)
 
-		Local startTime:Long = GetClassicStartSlotTime(GetWorldTime().GetTimeGone())
+		Local startTime:Long = GetClassicStartSlotTime(GetWorldTime().GetTimeGone(), licence.getData().getBlocks())
 		Local startDay:Int = GetWorldTime().GetDay(startTime)
 		Local startHour:Int = GetWorldTime().GetDayHour(startTime)
 
@@ -1194,13 +1194,14 @@ endrem
 	End Method
 
 
-	'classic mode: time of the first broadcast slot at or after the
-	'given time (programmes must start within the first 5 minutes)
-	Function GetClassicStartSlotTime:Long(time:Long)
+	'classic mode: time of the first slot at or after the given time
+	'where all blocks of a programme fit into the broadcast window
+	'(programmes must start within the first 5 minutes of an hour)
+	Function GetClassicStartSlotTime:Long(time:Long, blocks:Int = 1)
 		Local slotTime:Long = GetWorldTime().GetTimeGoneForGameTime(0, GetWorldTime().GetDay(time), GetWorldTime().GetDayHour(time), 0)
 		If GetWorldTime().GetDayMinute(time) >= 5 Then slotTime :+ TWorldTime.HOURLENGTH
 		For Local i:Int = 0 Until 24
-			If GameRules.IsBroadcastHour(GetWorldTime().GetDayHour(slotTime)) Then Exit
+			If GameRules.AreBlocksInBroadcastWindow(GetWorldTime().GetDayHour(slotTime), blocks) Then Exit
 			slotTime :+ TWorldTime.HOURLENGTH
 		Next
 		Return slotTime
