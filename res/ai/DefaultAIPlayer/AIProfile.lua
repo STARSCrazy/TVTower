@@ -61,7 +61,7 @@ AISkill.PRESETS = {
 	easy   = { brainSpeed = {3, 3}, startTaskAtPriority = 22, priorityNoise = 0.35, planDays = 1, mistakeRate = 0.25,
 	           useSlotImprovement = false, useROIExpansion = false, useAdAssignment = false },
 	-- today's AI: BrainSpeed 4-6, threshold 19, noise 0.75-1.25
-	normal = { brainSpeed = {4, 6}, startTaskAtPriority = 19, priorityNoise = 0.25, planDays = 2, mistakeRate = 0.08,
+	normal = { brainSpeed = {4, 6}, startTaskAtPriority = 19, priorityNoise = 0.25, planDays = 2, mistakeRate = 0,
 	           useSlotImprovement = true, useROIExpansion = true, useAdAssignment = true },
 	hard   = { brainSpeed = {9, 10}, startTaskAtPriority = 15, priorityNoise = 0.05, planDays = 3, mistakeRate = 0,
 	           useSlotImprovement = true, useROIExpansion = true, useAdAssignment = true }
@@ -93,6 +93,8 @@ end
 
 -- >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 -- what the AI wants (blend of a main and a secondary play style)
+-- risk/news/expansion are the legacy traits: drawn as today (not from the
+-- styles), because the legacy code using them was tuned for that range
 -- the defaults are the averages of today's random legacy values
 _G["AIPersonality"] = class(KIDataObjekt, function(c)
 	KIDataObjekt.init(c)	-- must init base!
@@ -109,6 +111,9 @@ _G["AIPersonality"] = class(KIDataObjekt, function(c)
 	c.aggression = 3
 	-- 0-10, own productions
 	c.production = 3
+	-- 0-10, wish for reach (style knob for new decisions; the legacy
+	-- station code keeps using "expansion")
+	c.expansionDrive = 5
 	-- genreID -> factor, missing genres count 1.0
 	c.genreWeights = {}
 	-- targetGroupID -> factor, missing groups count 1.0
@@ -148,39 +153,45 @@ AIProfile.MAIN_SHARE = 0.7
 -- maximum relative random deviation of every blended value
 AIProfile.JITTER = 0.1
 
--- the numeric knobs of a personality (ordered) and their ranges
-AIProfile.KNOBS = {"risk", "profitImage", "news", "expansion", "aggression", "production"}
+-- the numeric knobs blended from the styles (ordered) and their ranges
+AIProfile.KNOBS = {"profitImage", "aggression", "production", "expansionDrive"}
 AIProfile.RANGES = {
 	risk = {1, 10}, profitImage = {0, 100}, news = {1, 10},
-	expansion = {1, 10}, aggression = {0, 10}, production = {0, 10}
+	expansion = {1, 10}, aggression = {0, 10}, production = {0, 10}, expansionDrive = {0, 10}
 }
+-- legacy traits, drawn like today's AI (Ventruesome 3-8, NewsPriority
+-- 4-8, ExpansionPriority 3-8). Deriving them from the styles made the
+-- AI measurably weaker (e.g. Expander -> ExpansionPriority > 8 always
+-- ignores the station budget), see the task 3 fix report.
+AIProfile.LEGACY_KNOBS = {"risk", "news", "expansion"}
+AIProfile.LEGACY_RANGES = { risk = {3, 8}, news = {4, 8}, expansion = {3, 8} }
 -- weights stay positive: a style prefers, it never bans
 AIProfile.WEIGHT_RANGE = {0.3, 2.0}
 
 AIProfile.STYLE_PRESETS = {
 	-- good reputation, culture, little trash/erotic, early Betty
-	Image = { risk = 4, profitImage = 85, news = 7, expansion = 5, aggression = 1, production = 4,
+	Image = { profitImage = 85, expansionDrive = 5, aggression = 1, production = 4,
 		genreWeights = { [GENRE.Documentary] = 1.3, [GENRE.History] = 1.2, [GENRE.Drama] = 1.15,
 			[GENRE.Monumental] = 1.15, [GENRE.Feature] = 1.25, [GENRE.Show_Politics] = 1.2,
 			[GENRE.Event_Politics] = 1.15, [GENRE.Erotic] = 0.5, [GENRE.Horror] = 0.8,
 			[GENRE.Feature_YellowPress] = 0.7 },
 		targetGroupWeights = { [TG.MANAGERS] = 1.15, [TG.PENSIONERS] = 1.1, [TG.EMPLOYEES] = 1.05 } },
 	-- money and audience first, aggressive advertising, infomercials allowed
-	Growth = { risk = 7, profitImage = 10, news = 4, expansion = 6, aggression = 3, production = 2,
+	Growth = { profitImage = 10, expansionDrive = 6, aggression = 3, production = 2,
 		genreWeights = { [GENRE.Action] = 1.2, [GENRE.Comedy] = 1.15, [GENRE.Erotic] = 1.15,
 			[GENRE.Show_Game] = 1.15, [GENRE.Event_Sport] = 1.1, [GENRE.Thriller] = 1.1 },
 		targetGroupWeights = { [TG.TEENAGERS] = 1.1, [TG.EMPLOYEES] = 1.1, [TG.MEN] = 1.05 } },
 	-- one or two target groups (picked in MakePersonality)
-	Specialist = { risk = 5, profitImage = 45, news = 5, expansion = 4, aggression = 2, production = 3,
+	Specialist = { profitImage = 45, expansionDrive = 4, aggression = 2, production = 3,
 		genreWeights = {}, targetGroupWeights = {} },
 	-- targeted sabotage against the strongest opponent, snatching auctions
-	Saboteur = { risk = 6, profitImage = 25, news = 5, expansion = 5, aggression = 9, production = 2,
+	Saboteur = { profitImage = 25, expansionDrive = 5, aggression = 9, production = 2,
 		genreWeights = {}, targetGroupWeights = {} },
 	-- early many stations, cable, satellites
-	Expander = { risk = 6, profitImage = 30, news = 4, expansion = 10, aggression = 2, production = 2,
+	Expander = { profitImage = 30, expansionDrive = 10, aggression = 2, production = 2,
 		genreWeights = {}, targetGroupWeights = {} },
 	-- own productions later in the game (focus picked in MakePersonality)
-	Producer = { risk = 5, profitImage = 55, news = 5, expansion = 4, aggression = 2, production = 10,
+	Producer = { profitImage = 55, expansionDrive = 4, aggression = 2, production = 10,
 		genreWeights = { [GENRE.Show] = 1.1, [GENRE.Show_Talk] = 1.1, [GENRE.Show_Game] = 1.1 },
 		targetGroupWeights = {} }
 }
@@ -332,6 +343,10 @@ function AIProfile.MakePersonality(main, secondary, rnd)
 		local value = share * mainValues[key] + (1 - share) * secondaryValues[key]
 		p[key] = clamp(value * jitter(rnd), range[1], range[2])
 	end
+	for _, key in ipairs(AIProfile.LEGACY_KNOBS) do
+		local range = AIProfile.LEGACY_RANGES[key]
+		p[key] = rnd(range[1], range[2])
+	end
 	p.genreWeights = blendWeights(mainValues.genreWeights, secondaryValues.genreWeights, rnd)
 	p.targetGroupWeights = blendWeights(mainValues.targetGroupWeights, secondaryValues.targetGroupWeights, rnd)
 	p.productionFocus = picks.productionFocus or ""
@@ -437,7 +452,7 @@ function AIProfile.PhaseWeight(personality, phase, key)
 	elseif key == "image" or key == "betty" then
 		weight = weight * (0.7 + 0.6 * image)
 	elseif key == "reach" then
-		weight = weight * (0.6 + 0.08 * personality.expansion)
+		weight = weight * (0.6 + 0.08 * (personality.expansionDrive or 5))
 	elseif key == "production" then
 		weight = weight * (0.5 + 0.1 * personality.production)
 	end
@@ -509,8 +524,8 @@ function AIProfile.Describe(player)
 	return "skill=" .. s.level .. " brainSpeed=" .. s.brainSpeed .. " taskPrio=" .. s.startTaskAtPriority ..
 		" noise=" .. s.priorityNoise .. " mistakes=" .. s.mistakeRate ..
 		" | styles=" .. p.mainStyle .. "/" .. p.secondaryStyle ..
-		string.format(" risk=%.1f profitImage=%.0f news=%.1f expansion=%.1f aggression=%.1f production=%.1f",
-			p.risk, p.profitImage, p.news, p.expansion, p.aggression, p.production) ..
+		string.format(" risk=%.1f profitImage=%.0f news=%.1f expansion=%.1f aggression=%.1f production=%.1f expansionDrive=%.1f",
+			p.risk, p.profitImage, p.news, p.expansion, p.aggression, p.production, p.expansionDrive) ..
 		(p.productionFocus ~= "" and (" focus=" .. p.productionFocus) or "")
 end
 -- <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<

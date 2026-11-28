@@ -68,7 +68,7 @@ function Test_SkillPresetsOrdered()
 		local hard = AISkill.FromLevel("hard")
 		assert(hard.brainSpeed > normal.brainSpeed, "hard brainSpeed > normal")
 		assert(normal.brainSpeed > easy.brainSpeed, "normal brainSpeed > easy")
-		assert(hard.mistakeRate < normal.mistakeRate, "hard mistakeRate < normal")
+		assert(hard.mistakeRate <= normal.mistakeRate, "hard mistakeRate <= normal (both 0: normal = today)")
 		assert(normal.mistakeRate < easy.mistakeRate, "normal mistakeRate < easy")
 		assert(hard.priorityNoise < normal.priorityNoise, "hard noise < normal")
 		assert(hard.startTaskAtPriority < normal.startTaskAtPriority, "hard idles less")
@@ -93,7 +93,11 @@ function Test_BlendMainSecondary()
 		LuaTest.AssertNear(0.7 * main[key] + 0.3 * secondary[key], p[key], 0.0001, key)
 	end
 	-- the main style dominates
-	assert(p.expansion > secondary.expansion, "expansion follows the main style")
+	assert(p.expansionDrive > secondary.expansionDrive, "expansionDrive follows the main style")
+	-- legacy traits are drawn like today's AI, not from the styles
+	LuaTest.AssertEquals(3, p.risk, "risk = today's draw")
+	LuaTest.AssertEquals(4, p.news, "news = today's draw")
+	LuaTest.AssertEquals(3, p.expansion, "expansion = today's draw")
 	-- weights of the secondary style count 30 %
 	local erotic = 8
 	LuaTest.AssertNear(0.7 * 1.0 + 0.3 * secondary.genreWeights[erotic], p:GetGenreWeight(erotic), 0.0001, "erotic weight")
@@ -101,19 +105,25 @@ function Test_BlendMainSecondary()
 
 	-- jitter stays within 10 %
 	local high = AIProfile.MakePersonality("Image", "Growth", highRnd)
-	local riskBlend = 0.7 * AIProfile.STYLE_PRESETS.Image.risk + 0.3 * AIProfile.STYLE_PRESETS.Growth.risk
-	assert(high.risk > riskBlend, "jitter applied")
-	assert(high.risk <= riskBlend * 1.1 + 0.0001, "jitter at most 10 %")
+	local productionBlend = 0.7 * AIProfile.STYLE_PRESETS.Image.production + 0.3 * AIProfile.STYLE_PRESETS.Growth.production
+	assert(high.production > productionBlend, "jitter applied")
+	assert(high.production <= productionBlend * 1.1 + 0.0001, "jitter at most 10 %")
 	assert(high.profitImage <= 100, "profitImage clamped")
 
 	-- invalid secondary style gets replaced
 	local fixed = AIProfile.MakePersonality("Saboteur", "Saboteur", middleRnd)
 	assert(fixed.secondaryStyle ~= "Saboteur", "secondary differs from main")
 
-	-- every style blend gives positive weights (no hard ban)
+	-- every style blend gives positive weights (no hard ban) and
+	-- legacy traits in today's ranges (Ventruesome 3-8, NewsPriority 4-8,
+	-- ExpansionPriority 3-8) - other values made the AI weaker
 	for _, mainStyle in ipairs(AIProfile.STYLES) do
 		for _, secondaryStyle in ipairs(AIProfile.STYLES) do
 			local blend = AIProfile.MakePersonality(mainStyle, secondaryStyle, math.random)
+			assertInRange(blend.risk, 3, 8, "risk")
+			assertInRange(blend.news, 4, 8, "news")
+			assertInRange(blend.expansion, 3, 8, "expansion")
+			LuaTest.AssertEquals(blend.risk, math.floor(blend.risk), "risk is an integer")
 			for _, w in pairs(blend.genreWeights) do assert(w > 0, "genre weight > 0") end
 			for _, w in pairs(blend.targetGroupWeights) do assert(w > 0, "target group weight > 0") end
 		end
