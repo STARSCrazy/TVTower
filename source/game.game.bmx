@@ -831,6 +831,13 @@ endrem
 		GetPlayer(playerID).Name = playerNames[playerID-1]
 		GetPlayer(playerID).channelname = channelNames[playerID-1]
 
+		'for AI players the menu difficulty sets the play strength (their
+		'economy is "normal", see TPlayerDifficultyCollection.GetByPlayer)
+		'a restarting (bankrupt) AI keeps its skill
+		If Not isRestartingPlayer And player.IsAIControlled()
+			player.aiSkillGUID = player.difficultyGUID
+		EndIf
+
 		Local difficulty:TPlayerDifficulty = player.GetDifficulty()
 
 		GetPlayer(playerID).SetStartDay(GetWorldTime().GetDaysRun())
@@ -2121,6 +2128,7 @@ endrem
 		Local tmpFigureBase:Int = player2.figureBase
 		local tmpPlayerColor:TPlayerColor = player2.color
 		local tmpPlayerDifficulty:String = player2.difficultyGUID
+		local tmpPlayerAISkill:String = player2.aiSkillGUID
 
 		player2.name = player1.name
 		player2.channelName = player1.channelName
@@ -2128,6 +2136,7 @@ endrem
 		player2.color = player1.color
 		player2.color.SetOwner(ID2)
 		player2.difficultyGUID = player1.difficultyGUID
+		player2.aiSkillGUID = player1.aiSkillGUID
 
 		player1.name = tmpPlayerName
 		player1.channelName = tmpChannelName
@@ -2135,6 +2144,7 @@ endrem
 		player1.color = tmpPlayerColor
 		player1.color.SetOwner(ID1)
 		player1.difficultyGUID = tmpPlayerDifficulty
+		player1.aiSkillGUID = tmpPlayerAISkill
 
 		Return True
 	End Method

@@ -140,6 +140,9 @@ Type TPlayerBase {_exposeToLua="selected"}
 
 	Field difficulty:TPlayerDifficulty {nosave}
 	Field difficultyGUID:string = "normal" {_exposeToLua}
+	'play strength of the AI ("easy", "normal", "hard"), set from the menu
+	'difficulty at game start; "" (eg. older savegames) = difficultyGUID
+	Field aiSkillGUID:string = ""
 
 	Field playerAI:TAiBase
 
@@ -534,6 +537,12 @@ endrem
 			self.difficultyGUID = difficultyGUID
 			GetPlayerDifficultyCollection().AddToPlayer(playerID, diff)
 		endif
+	End Method
+
+
+	Method GetAISkillGUID:string()
+		if aiSkillGUID then return aiSkillGUID
+		return difficultyGUID
 	End Method
 
 

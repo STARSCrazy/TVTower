@@ -695,6 +695,16 @@ Type TLuaFunctions Extends TLuaFunctionsBase {_exposeToLua}
 	End Method
 
 
+	'play strength set for this AI: "easy", "normal" or "hard"
+	'(the menu difficulty; the economy of AI players is always "normal"
+	'unless disabled in config/gamesettings/default.xml)
+	Method GetAISkill:String()
+		Local skill:String = GetPlayerBase(Self.ME).GetAISkillGUID().ToLower()
+		If skill = "easy" Or skill = "hard" Then Return skill
+		Return "normal"
+	End Method
+
+
 	Method GetStartDay:Int()	
 		Return GetWorldTime().GetStartDay()
 	End Method

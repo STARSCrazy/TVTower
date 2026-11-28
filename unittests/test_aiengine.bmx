@@ -23,6 +23,12 @@ Type AIEngineTest Extends TTest
 		TTestKit.RemoveGame()
 	End Method
 
+	Method CrLuaFunctions:TLuaFunctions()
+		Local lf:TLuaFunctions = New TLuaFunctions
+		lf.ME = 1
+		Return lf
+	End Method
+
 	Method NormalStartMoney:Int()
 		Return GetPlayerDifficulty("normal").startMoney
 	End Method
@@ -81,6 +87,19 @@ Type AIEngineTest Extends TTest
 		assertEqualsI(NormalStartMoney(), player.GetDifficulty().startMoney, "remote AI")
 	End Method
 
+
+	'=== AI SKILL ===
+
+	Method TestAISkillFallback() { test }
+		player.SetDifficulty("hard")
+		player.aiSkillGUID = ""
+		assertEquals("hard", player.GetAISkillGUID(), "empty aiSkillGUID")
+		assertEquals("hard", CrLuaFunctions().GetAISkill(), "TVT.GetAISkill()")
+
+		player.aiSkillGUID = "easy"
+		assertEquals("easy", player.GetAISkillGUID(), "own aiSkillGUID")
+		assertEquals("easy", CrLuaFunctions().GetAISkill(), "TVT.GetAISkill() own")
+	End Method
 
 
 End Type
