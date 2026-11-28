@@ -109,6 +109,20 @@ Type AIEngineTest Extends TTest
 	End Method
 
 
+	'=== GAME ID ===
+
+	Method TestGameIDSameForAllPlayers() { test }
+		Local oldGameId:Int = GetGameBase().gameId
+		GetGameBase().gameId = 123456
+		Local own:TLuaFunctions = CrLuaFunctions()
+		Local other:TLuaFunctions = CrLuaFunctions()
+		other.ME = 3
+		assertEquals(123456, own.GetGameID(), "TVT.GetGameID()")
+		assertEquals(own.GetGameID(), other.GetGameID(), "same for all players")
+		GetGameBase().gameId = oldGameId
+	End Method
+
+
 	'=== PAST AUDIENCE ===
 
 	Method TestPastAudienceOnlyPast() { test }

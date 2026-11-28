@@ -706,6 +706,15 @@ Type TLuaFunctions Extends TLuaFunctionsBase {_exposeToLua}
 	End Method
 
 
+	'identifier of the running game: random per game, the same for all
+	'players and unrelated to the game's random seed or state. AIs derive
+	'a shared per-game assignment from it (distinct play styles) without
+	'seeing each other's data
+	Method GetGameID:Int()
+		Return GetGameBase().gameId
+	End Method
+
+
 	Method GetStartDay:Int()	
 		Return GetWorldTime().GetStartDay()
 	End Method
