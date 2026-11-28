@@ -844,7 +844,8 @@ function TaskSchedule:FilterAdContractsByBroadcastableState(contractList, day, h
 		for k,v in pairs(contractList) do
 			local addIt = true
 			-- ends before?
-			if addIt and v.GetDaysLeft(day) < 0 then addIt = false end
+			-- (classic: the 0:00 slot still belongs to the evening before)
+			if addIt and v.GetDaysLeft(TVT.Rules.GetEveningDay(fixedDay, fixedHour)) < 0 then addIt = false end
 			-- no open spots / all planned before the given hour??
 			if addIt and MY.GetProgrammePlan().GetAdvertisementsPlanned(v, v.GetDaySigned(), 0, fixedDay, fixedHour-1, 1) >= v.GetSpotCount() then addIt = false end
 			-- skip forbidden IDs

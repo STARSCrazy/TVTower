@@ -1012,12 +1012,19 @@ Type TAdContract Extends TBroadcastMaterialSource {_exposeToLua="selected"}
 		Self.minAudience = GetMinAudienceForPlayer(owner, True)
 		Self.totalMinAudience = GetTotalMinAudienceForPlayer(owner, True)
 
-		If day < 0 Then day = GetWorldTime().GetDay()
+		If day < 0 Then day = GetCurrentSignDay()
 		Self.daySigned = day
 
 		'TLogger.log("TAdContract.Sign", "Player "+owner+" signed a contract.  Profit: "+profit+",  Penalty: "+penalty+ ",  MinAudience: "+minAudience+",  Title: "+GetTitle(), LOG_DEBUG)
 		Return True
 	End Method
+
+
+	'day a contract signed now gets as signing day
+	'(classic: signing after midnight belongs to the running evening)
+	Function GetCurrentSignDay:Int()
+		Return GameRules.GetEveningDay(GetWorldTime().GetDay(), GetWorldTime().GetDayHour())
+	End Function
 
 
 	'returns whether a contract could get signed
@@ -1408,7 +1415,7 @@ Type TAdContract Extends TBroadcastMaterialSource {_exposeToLua="selected"}
 	'classic: broadcast end of the last evening
 	Method GetEndTime:Long() {_exposeToLua}
 		Local startDay:Int = daySigned
-		If daySigned < 0 Then startDay = GetWorldTime().GetDay()
+		If daySigned < 0 Then startDay = GetCurrentSignDay()
 		Return GetWorldTime().GetTimeGoneForGameTime(0, startDay + GetDaysToFinish() + 1, GameRules.GetAdContractDeadlineHour(), 0)
 	End Method
 

@@ -1160,6 +1160,31 @@ Type ClassicModeBalanceTest Extends TTest
 		assertEqualsL(GetTime(4, 0, 0), contract.GetEndTime(), "24h end time")
 	End Method
 
+	'classic: signing between 0:00 and 1:00 belongs to the running evening
+	Method TestClassicSignAfterMidnight() { test }
+		SetClassic()
+		SetTime(4, 0, 30)
+		Local contract:TAdContract = CrContract(2, 1)
+		Local daysToFinish:Int = contract.GetDaysLeft()
+		Local endTime:Long = contract.GetEndTime()
+		assertEqualsI(3, TAdContract.GetCurrentSignDay(), "evening day")
+		'what Sign() does (full Sign() needs a complete player setup)
+		contract.owner = 1
+		contract.daySigned = TAdContract.GetCurrentSignDay()
+		assertEqualsI(daysToFinish, contract.GetDaysLeft(), "days left = days to finish")
+		assertEqualsL(endTime, contract.GetEndTime(), "same end time as before signing")
+		assertEqualsL(GetTime(7, 1, 0), contract.GetEndTime(), "last evening 3 + 3 = 6")
+	End Method
+
+	Method Test24hSignAfterMidnight() { test }
+		SetTime(4, 0, 30)
+		Local contract:TAdContract = CrContract(2, 1)
+		assertEqualsI(4, TAdContract.GetCurrentSignDay(), "calendar day")
+		contract.owner = 1
+		contract.daySigned = TAdContract.GetCurrentSignDay()
+		assertEqualsI(2, contract.GetDaysLeft(), "days left")
+	End Method
+
 	Method TestNightProgrammeOffer() { test }
 		Local paid:TProgrammeLicence = TTestKit.CrProgrammeLicence("callin", 0, TVTProgrammeLicenceType.SINGLE)
 		paid.data.SetFlag(TVTProgrammeDataFlag.PAID, True)

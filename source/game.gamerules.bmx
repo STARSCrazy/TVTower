@@ -116,7 +116,8 @@ Type TGameRules {_exposeToLua}
 	Field classicAdDaysToFinishMod:Float = 1.5
 	Field classicAdSpotCountMod:Float = 1.0
 	'classic balancing: night programme (call-in shows, erotic) is
-	'offered less often by the movie agency (chance to keep an offer)
+	'offered less often by the movie agency (chance to keep an offer,
+	'checked on every refill - so a skipped offer may appear later)
 	Field classicNightProgrammeOfferMod:Float = 0.5
 
 
