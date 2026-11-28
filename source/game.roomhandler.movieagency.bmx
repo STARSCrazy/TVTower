@@ -988,6 +988,24 @@ Type RoomHandler_MovieAgency Extends TRoomHandler
 	End Method
 
 
+	'programme mostly useful at night (call-in shows, erotic)
+	Function IsNightProgramme:Int(licence:TProgrammeLicence)
+		If licence.IsPaid() Then Return True
+		Return licence.GetGenre() = TVTProgrammeGenre.Erotic
+	End Function
+
+
+	'classic mode: night programme is needed less, so it is offered
+	'only with a chance of "classicNightProgrammeOfferMod"
+	Function SkipNightProgrammeOffer:Int(licence:TProgrammeLicence)
+		If Not GameRules.IsClassicMode() Then Return False
+		If Not IsNightProgramme(licence) Then Return False
+		If GameRules.classicNightProgrammeOfferMod >= 1.0 Then Return False
+		If GameRules.classicNightProgrammeOfferMod <= 0.0 Then Return True
+		Return RandRange(0, 99) >= Int(GameRules.classicNightProgrammeOfferMod * 100)
+	End Function
+
+
 	Method GetNextOffers:TProgrammeLicence[](includeFilters:TProgrammeLicenceFilter[], excludeFilters:TProgrammeLicenceFilter[], amount:Int=1, list:TObjectList=Null, maxEroticCount:Int=100)
 		If Not list Then list = offerPlanSingleLicences
 
@@ -997,6 +1015,7 @@ Type RoomHandler_MovieAgency Extends TRoomHandler
 		For Local p:TProgrammeLicence = EachIn list
 			'classic mode: skip offers which cannot be broadcast in the window
 			If Not p.IsBroadcastableInWindow() Then Continue
+			If SkipNightProgrammeOffer(p) Then Continue
 			'IsAvailable() includes more than those flags and is potentially suppressed in filter
 			If p.HasBroadCastFlag(TVTBroadcastMaterialSourceFlag.NOT_AVAILABLE)
 				Continue

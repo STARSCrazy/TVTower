@@ -1068,7 +1068,7 @@ Type TAdContract Extends TBroadcastMaterialSource {_exposeToLua="selected"}
 		'already finished / failed?
 		If state = STATE_OK Or state = STATE_FAILED Then Return False
 
- 		Return (base.spotCount <= spotsSent)
+ 		Return (GetSpotCount() <= spotsSent)
  	End Method
 
 
@@ -1466,7 +1466,7 @@ Type TAdContract Extends TBroadcastMaterialSource {_exposeToLua="selected"}
 
 	'amount of spots still missing
 	Method GetSpotsToSend:Int() {_exposeToLua}
-		Return (base.spotCount - spotsSent)
+		Return (GetSpotCount() - spotsSent)
 	End Method
 
 
@@ -1487,15 +1487,16 @@ Type TAdContract Extends TBroadcastMaterialSource {_exposeToLua="selected"}
 	End Method
 
 
-	'amount of total spots to send
+	'amount of total spots to send (classic: modified by the rules)
 	Method GetSpotCount:Int() {_exposeToLua}
-		Return base.spotCount
+		Return GameRules.GetAdContractSpotCount(base.spotCount)
 	End Method
 
 
 	'total days to send contract from date of sign
+	'(classic: modified by the rules)
 	Method GetDaysToFinish:Int() {_exposeToLua}
-		Return base.daysToFinish
+		Return GameRules.GetAdContractDaysToFinish(base.daysToFinish)
 	End Method
 
 

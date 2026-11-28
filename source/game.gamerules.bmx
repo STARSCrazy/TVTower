@@ -111,6 +111,13 @@ Type TGameRules {_exposeToLua}
 	Field broadcastStartHour:Int = 18
 	'first hour NOT broadcasted anymore (exclusive, wraps over midnight)
 	Field broadcastEndHour:Int = 1
+	'classic balancing: fewer slots per evening, so ad contracts get
+	'more days (rounded up) and/or fewer spots (at least 1)
+	Field classicAdDaysToFinishMod:Float = 1.5
+	Field classicAdSpotCountMod:Float = 1.0
+	'classic balancing: night programme (call-in shows, erotic) is
+	'offered less often by the movie agency (chance to keep an offer)
+	Field classicNightProgrammeOfferMod:Float = 0.5
 
 
 	'=== DEV.xml ===
@@ -141,6 +148,9 @@ Type TGameRules {_exposeToLua}
 		workdayStartHour = 17
 		broadcastStartHour = 18
 		broadcastEndHour = 1
+		classicAdDaysToFinishMod = 1.5
+		classicAdSpotCountMod = 1.0
+		classicNightProgrammeOfferMod = 0.5
 	End Method
 
 
@@ -244,6 +254,21 @@ Type TGameRules {_exposeToLua}
 		Local d:Int, h:Int
 		GetPlanDayAndHour(eveningDay, eveningIndex, d, h)
 		Return h
+	End Method
+
+
+	'days to finish an ad contract (classic: modified, rounded up)
+	Method GetAdContractDaysToFinish:Int(days:Int)
+		If Not IsClassicMode() Then Return days
+		'small epsilon avoids rounding up float noise (eg. 3.0000002)
+		Return Max(0, Int(Ceil(days * classicAdDaysToFinishMod - 0.0001)))
+	End Method
+
+
+	'spots of an ad contract (classic: modified, at least 1)
+	Method GetAdContractSpotCount:Int(spots:Int)
+		If Not IsClassicMode() Then Return spots
+		Return Max(1, Int(spots * classicAdSpotCountMod + 0.5))
 	End Method
 
 

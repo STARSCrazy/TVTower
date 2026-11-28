@@ -1012,7 +1012,7 @@ Type TRecordingAI Extends TAiBase
 End Type
 
 
-'classic: ad contracts end with the evening (broadcast end)
+'classic balancing factors and the ad contract deadline (end of the evening)
 Type ClassicModeBalanceTest Extends TTest
 	Field oldTimeGone:Long
 	Field collection:TPlayerProgrammeCollection
@@ -1065,10 +1065,37 @@ Type ClassicModeBalanceTest Extends TTest
 		Return contract
 	End Method
 
+	Method TestDaysToFinish() { test }
+		Local contract:TAdContract = CrContract(2, 4)
+		assertEqualsI(2, contract.GetDaysToFinish(), "24h")
+		SetClassic()
+		assertEqualsI(3, contract.GetDaysToFinish(), "classic 2 * 1.5")
+		assertEqualsI(3, contract.GetDaysLeft(), "classic unsigned days left")
+		assertEqualsI(5, CrContract(3, 1).GetDaysToFinish(), "classic 3 * 1.5 rounded up")
+		GameRules.classicAdDaysToFinishMod = 1.0
+		assertEqualsI(2, contract.GetDaysToFinish(), "classic mod 1.0")
+	End Method
+
+	Method TestSpotCount() { test }
+		Local contract:TAdContract = CrContract(2, 4)
+		GameRules.classicAdSpotCountMod = 0.5
+		assertEqualsI(4, contract.GetSpotCount(), "24h ignores the mod")
+		SetClassic()
+		GameRules.classicAdSpotCountMod = 1.0
+		assertEqualsI(4, contract.GetSpotCount(), "mod 1.0")
+		assertEqualsI(4, contract.GetSpotsToSend(), "spots to send, mod 1.0")
+		GameRules.classicAdSpotCountMod = 0.5
+		assertEqualsI(2, contract.GetSpotCount(), "mod 0.5")
+		assertEqualsI(2, contract.GetSpotsToSend(), "spots to send, mod 0.5")
+		GameRules.classicAdSpotCountMod = 0.1
+		assertEqualsI(1, contract.GetSpotCount(), "mod 0.1: at least 1")
+	End Method
+
 	'classic: the last day of a contract is an evening, it ends with the
 	'broadcast end (01:00 of the next calendar day)
 	Method TestClassicDaysLeftCountEvenings() { test }
 		SetClassic()
+		GameRules.classicAdDaysToFinishMod = 1.0
 		Local contract:TAdContract = CrSignedContract(1, 2, 1)
 		SetTime(3, 20, 0)
 		assertEqualsI(0, contract.GetDaysLeft(), "last evening")
@@ -1082,6 +1109,7 @@ Type ClassicModeBalanceTest Extends TTest
 
 	Method TestClassicSpotAtMidnightCounts() { test }
 		SetClassic()
+		GameRules.classicAdDaysToFinishMod = 1.0
 		Local contract:TAdContract = CrSignedContract(1, 2, 1)
 
 		'midnight of the last evening: no penalty yet
@@ -1104,6 +1132,7 @@ Type ClassicModeBalanceTest Extends TTest
 
 	Method TestClassicPenaltyAtBroadcastEnd() { test }
 		SetClassic()
+		GameRules.classicAdDaysToFinishMod = 1.0
 		Local contract:TAdContract = CrSignedContract(1, 2, 1)
 
 		SetTime(4, 0, 0)
@@ -1129,5 +1158,24 @@ Type ClassicModeBalanceTest Extends TTest
 		assertTrue(contract.IsFailed(), "penalty at midnight")
 		assertFalse(collection.adContracts.Contains(contract), "removed")
 		assertEqualsL(GetTime(4, 0, 0), contract.GetEndTime(), "24h end time")
+	End Method
+
+	Method TestNightProgrammeOffer() { test }
+		Local paid:TProgrammeLicence = TTestKit.CrProgrammeLicence("callin", 0, TVTProgrammeLicenceType.SINGLE)
+		paid.data.SetFlag(TVTProgrammeDataFlag.PAID, True)
+		Local erotic:TProgrammeLicence = TTestKit.CrProgrammeLicence("erotic", TVTProgrammeGenre.Erotic, TVTProgrammeLicenceType.SINGLE)
+		Local movie:TProgrammeLicence = TTestKit.CrProgrammeLicence("movie", 0, TVTProgrammeLicenceType.SINGLE)
+		assertTrue(RoomHandler_MovieAgency.IsNightProgramme(paid), "call-in")
+		assertTrue(RoomHandler_MovieAgency.IsNightProgramme(erotic), "erotic")
+		assertFalse(RoomHandler_MovieAgency.IsNightProgramme(movie), "movie")
+
+		GameRules.classicNightProgrammeOfferMod = 0.0
+		assertFalse(RoomHandler_MovieAgency.SkipNightProgrammeOffer(paid), "24h offers everything")
+		SetClassic()
+		assertTrue(RoomHandler_MovieAgency.SkipNightProgrammeOffer(paid), "classic mod 0: no call-in")
+		assertTrue(RoomHandler_MovieAgency.SkipNightProgrammeOffer(erotic), "classic mod 0: no erotic")
+		assertFalse(RoomHandler_MovieAgency.SkipNightProgrammeOffer(movie), "classic: other programme unaffected")
+		GameRules.classicNightProgrammeOfferMod = 1.0
+		assertFalse(RoomHandler_MovieAgency.SkipNightProgrammeOffer(paid), "classic mod 1: all offered")
 	End Method
 End Type
