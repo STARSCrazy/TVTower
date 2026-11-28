@@ -5,7 +5,7 @@ Include "test_broadcast_sequence_calculation.bmx"
 Include "test_programmes.bmx"
 Include "test_classicmode.bmx"
 'TODO(classic-mode): outdated, see commit
-'test_broadcast.bmx compiles, but BroadcastManager.BroadcastProgramme() throws
-'a Null object exception with the old test setup (release builds crash with
-'a segmentation fault, which aborts the whole suite)
+'test_broadcast.bmx runs again (the Null object exception came from missing
+'public images for channels 2-4, see TTestKit.SetPublicImages()), but its
+'expected audience values are outdated (450 expected, 232 computed)
 'Include "test_broadcast.bmx"

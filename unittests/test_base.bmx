@@ -81,6 +81,13 @@ Type TTestKit
 		GetPlayerCollection().Set(1, player)
 		Return player
 	End Function
+
+	'broadcasts change the image of all four channels
+	Function SetPublicImages()
+		For Local playerID:Int = 1 To 4
+			If Not GetPublicImageCollection().Get(playerID) Then TPublicImage.Create(playerID)
+		Next
+	End Function
 	
 	Function CrProgrammeData:TProgrammeData(title:String = null, genre:Int = 0, fixQuality:Float = 1, year:Int = 1985)
 		Local localizedTitle:TLocalizedString = new TLocalizedString.Set(title)

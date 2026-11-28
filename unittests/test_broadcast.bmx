@@ -5,6 +5,8 @@
 	Method InitTest() { before }
 		TTestKit.SetGame()		
 		TestPlayer = TTestKit.SetPlayer()
+		'image changes after a broadcast touch all four channels
+		TTestKit.SetPublicImages()
 		BroadcastManager = New TBroadcastManager
 	End Method
 	
