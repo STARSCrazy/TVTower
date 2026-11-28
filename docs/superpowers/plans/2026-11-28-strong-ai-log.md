@@ -1,0 +1,124 @@
+# Stärkere KI – Messprotokoll
+
+Jede Messrunde des Projekts „Stärkere KI" mit Zahlen. Werkzeug und Score:
+`tools/aibench/README.md`. Rohdaten (CSV, Logs, Configs je Lauf) liegen
+außerhalb des Repos unter `D:\AIPC\tvtower-aibench\<serie>\`.
+
+Score je Spieler und Stichtag (z-Werte innerhalb der Partie):
+`0.30 z(netWorth) + 0.20 z(primeShare) + 0.10 z(totalShare) + 0.15 z(image) + 0.10 z(reach) + 0.15 z(bettyLove) − 1 je Bankrott`.
+Gewichtung: Vermögen als wichtigste Größe (wie in der KI-Analyse), Marktanteil
+Hauptsendezeit vor Gesamtanteil, Image und Betty gleich stark (Spielziel Betty),
+Reichweite niedrig, weil sie schon in Anteil und Vermögen steckt.
+
+## 2026-11-28 – Task 4: Messaufbau und Ausgangslage
+
+### Aufbau
+
+- Harness `source/gameDebug/game.debug.aibench.bmx`, aktiv nur mit Umgebungsvariable
+  `TVT_AI_BENCH=<bench.xml>`. Startet die Partie selbst über den Einstellungs-Bildschirm
+  (kein Klick, keine Tastatur), überschreibt `devConfig` nur im Speicher, schreibt je
+  Spieltag um 02:00 eine CSV-Zeile je Spieler und beendet das Spiel.
+- `tools/aibench/run_series.ps1` startet n Partien parallel, jede Instanz mit eigener
+  Exe-Kopie (Logs und Spielstände landen neben der Exe) und Junctions auf `res`,
+  `config`, `docs`. Fenster minimiert.
+- Referenz-KI: `git archive a7808af8 res/ai` nach `D:\AIPC\tvtower-ai-reference\`.
+- Release-Build (`bmk makeapp -r`), win32 x86.
+
+### Tempo
+
+Vorher (Zeitfaktor per Spielgeschwindigkeit, 60 Updates/s, Rendering an):
+
+| Zeitfaktor | s je Spieltag |
+|---|---|
+| 1000 | 86,4 |
+| 3000 | 28,9 |
+| 6000 | 14,4 |
+| 12000 | 7,2 |
+
+Bis 12000 rein zeitgebunden (86400 / Faktor). Bei 12000 und 60 UPS trat ein
+Sendeausfall auf: der Spielschritt je Update wird zu groß.
+
+Nachher (kein Rendern, `quietLog`, Updates/s mitskaliert: UPS = Faktor · 60 / 1000,
+damit der Schritt je Update dem von Faktor 1000 entspricht):
+
+| Zeitfaktor | UPS | s je Spieltag |
+|---|---|---|
+| 12000 | 720 | 7,0–7,6 |
+| **24000** | **1440** | **3,6** |
+| 48000 | 2880 | 3,9 (CPU-gebunden, kein Gewinn) |
+
+Gewählt: 24000 (Standard der Harness). Faktor 24 gegenüber dem Ausgangswert bei
+Zeitfaktor 1000.
+
+Korrektheit bei 24000: 1440 Spielminuten je Tag, KI-Ticks = Minuten (±1 durch den
+Messzeitpunkt), höchste KI-Warteschlange ≤ 5, 0 Lua-Fehler, 0 Sendeausfälle.
+`DEV_SYNC_AI_ON_TIME` bleibt an: der Hauptthread wartet jede Minute, bis die KIs
+ihre Ereignisse abgearbeitet haben. Die KI kommt also nie in Rückstand, das Tempo
+verschiebt nur die Echtzeit. `aiTickMs` hängt trotzdem vom Tempo ab (0,9 ms bei
+1000 gegenüber 0,12 ms bei 24000) und ist nur bei gleichem Tempo vergleichbar.
+
+Parallelität (3-Tage-Läufe): 1 Partie 3,8 s/Tag, 6 Partien 4,4 s/Tag, 10 Partien
+4,2 s/Tag – nahezu linear. Standard `-Parallel 10`; wer nebenher arbeitet, nimmt weniger.
+
+**Eine 8 × 14-Tage-Serie dauert 100–130 s Wanduhrzeit** (8 parallel, ~70–85 s je Partie).
+
+### Rauschen: Referenz gegen Referenz (8 × 14, Seed 1000, Plätze rotiert)
+
+- Wanduhr 114 s. 0 Lua-Fehler, 0 Bankrotte, 0 Sendeausfälle.
+- Tag 7: refA − refB = 0,013 ± 0,571. Tag 14: 0,047 ± 0,776 (nicht signifikant).
+- Streuung der Differenz je Partie ≈ 0,93. Nötige Partien, damit das 95-%-Intervall
+  schmaler als d wird: d = 0,5 → ~13, d = 0,3 → ~37, d = 0,2 → ~83.
+  8 Partien trennen also nur grobe Unterschiede (≥ 0,7); für feinere Vergleiche
+  20 × 28 an Meilensteinen, oder Serien mit ~40 Partien (≈ 5 × 100 s).
+
+### Aktuelle Zweig-KI gegen Referenz (8 × 14, Seed 2000)
+
+| Gegner | Tag 7 (Differenz Zweig − Ref.) | Tag 14 | Siege Tag 14 |
+|---|---|---|---|
+| current, Skill normal (Stand Task 3) | −0,120 ± 0,500 | **−0,710 ± 0,518, signifikant** | 0 : 8 |
+| task1 (Stand 183e6205, vor dem Profil), Skill normal | +0,050 ± 0,471 | −0,004 ± 0,710 | 3 : 5 |
+| current, Skill hard | +0,139 ± 0,775 | −0,163 ± 0,564 | 3 : 5 |
+
+Mittelwerte Tag 14, current/normal gegen Referenz: Vermögen 1,94 Mio. zu 2,33 Mio.,
+Anteil Hauptsendezeit 0,216 zu 0,284, Image 8,57 zu 10,95, Reichweite 3,58 Mio. zu
+3,81 Mio., Betty 457 zu 452, Werbeverträge erfüllt 112 zu 110, geplatzt 1,9 zu 1,75,
+Sendeausfall-Stunden der Serie 9 zu 0.
+
+Befund: Das Ziel „nicht schwächer“ verfehlt die Zweig-KI mit Skill normal. Die
+Bugfixes aus Task 1 sind neutral; der Abstand entsteht mit dem Profil aus Task 3.
+Mit Skill hard verschwindet er im Rauschen. Naheliegende Ursache: „normal“ bringt
+absichtlich Prioritätsrauschen (0,25) und Fehlerquote (0,08) mit, die Referenz-KI
+nicht. Ob „normal“ so schwach sein soll, ist eine Entscheidung für die nächsten Tasks.
+
+### Klassischer Modus (2 × 2 Tage, Seed 3000)
+
+Läuft: ~18–21 s je Partie (Nachtzeit läuft schnell durch), 0 Lua-Fehler, Verträge
+werden erfüllt, 0 Sendeausfälle. Start 17:00; die Stunden davor zählt die Harness
+am ersten Tag nicht mehr als Ausfall.
+
+### Phasen-Spielstände
+
+Aus einer Partie (Seed 5000, current gegen Referenz, 24h-Modus), 25 Tage in 166 s:
+`D:\AIPC\tvtower-ai-saves\phase-24h-day001.zst`, `-day010.zst`, `-day025.zst`.
+Laden geprüft: `configs/from-save.xml` lädt Tag 10 mit frischen KIs und spielt bis Tag 12.
+
+Zwei Hänger dabei:
+
+1. Laden eines Spielstands blieb stehen (Verklemmung). Beim Laden wird der
+   GUID-Cache der Lizenzen geleert; braucht ihn zuerst ein KI-Thread, wartet er
+   auf den Hauptthread, der seinerseits auf die KI wartet (`DEV_SYNC_AI_ON_TIME`).
+   Die Harness baut den Cache jetzt direkt nach dem Laden. Der Fehler steckt im
+   Spiel selbst und kann auch außerhalb der Bench auftreten.
+2. Der erste Phasenlauf hing nach Tag 6 (Hauptthread und ein weiterer Thread bei
+   voller CPU, keine Logzeile). Mit gleichem Seed und vollem Log nicht wieder
+   aufgetreten; Ursache offen. `run_series.ps1 -TimeoutMinutes` beendet solche
+   Partien.
+
+### Sonstiges
+
+- In den Fehler-Logs erscheint nur die Engine-Meldung
+  „REMOVESCRIPT(): Trying to remove script not in player possession anymore“ –
+  bei beiden KIs, also bestehendes Verhalten.
+- Lua-Tests: 16 Läufe, 0 Fehler. BlitzMax-Tests: 109, davon 11 bekannte Fehlschläge.
+
+<!-- RESULTS -->
