@@ -41,6 +41,8 @@
 --   broadcastLimit(licence) (optional)  broadcasts left (-1/nil: no limit)
 --   topicalityRefresh(licence, maxTop) (optional) refresh per day
 --   licenceWeight(licence) (optional)   extra preference factor
+--   bettyPointsOf(licence) (optional)   Betty points of one broadcast
+--                                       (see BettyPoints)
 --   licence.topicality/maxTopicality/timesRun (luaLicence fields, optional)
 --   genreOf(licence) (optional)         genre for the personality weight
 --   targetGroupsOf(licence) (optional)  list of target groups (weights)
@@ -305,6 +307,22 @@ AIEvaluate.DISCOUNT_PER_DAY = 0.95
 -- maximum topicality lost after n broadcasts in total (engine:
 -- TProgrammeData.GetMaxTopicality, 0.6 x 5/12/22/37/57/72/82 %)
 AIEvaluate.MAX_TOPICALITY_LOSS = {0.03, 0.072, 0.132, 0.222, 0.342, 0.432, 0.492}
+-- days the coverage of the slot classes is planned for (need per class,
+-- the near-term window and when the long alternative starts). The same
+-- for every skill: skill.planDays only sets how far ahead broadcasts
+-- count fully (BroadcastWeight). Benches: with planDays here hard bought
+-- more and earlier than normal and lost reach and prime share.
+AIEvaluate.COVERAGE_DAYS = 2
+-- Betty: licence worth factor per Betty point (x image weight of the
+-- personality and phase), kept within these bounds (a weight, no ban)
+AIEvaluate.BETTY_WEIGHT_PER_POINT = 0.025
+AIEvaluate.BETTY_WEIGHT_MIN = 0.3
+AIEvaluate.BETTY_WEIGHT_MAX = 1.5
+-- money kept after a licence purchase: fixed costs of this many days ...
+AIEvaluate.RESERVE_DAYS = 2
+-- ... plus this share of the money per point of expansion drive
+-- (stations come first; licences are never bought on credit)
+AIEvaluate.RESERVE_SHARE_PER_EXPANSION = 0.03
 -- a licence is bought only if its worth is at least this share of its
 -- price: money has other uses (stations, prime-time films later)
 AIEvaluate.MIN_WORTH_PER_MONEY = 0.5
@@ -431,6 +449,7 @@ function AIEvaluate.LicenceGrossValue(env, licence, personality, skill)
 	local blocks = math.max(1, env.blocks(licence) or 1)
 	local episodes = math.max(1, (env.episodes and env.episodes(licence)) or 1)
 	local planDays = math.max(1, (skill and skill.planDays) or 1)
+	local coverDays = AIEvaluate.COVERAGE_DAYS
 	local today = env.day or 0
 
 	-- value per block of a fresh broadcast in each class
@@ -454,16 +473,13 @@ function AIEvaluate.LicenceGrossValue(env, licence, personality, skill)
 	-- steps in without it.
 	local keepID = env.keepLicenceId
 	local function alternativeOf(slot, day)
-		if day >= planDays then return slot.longAlternative or slot.alternative or 0 end
+		if day >= coverDays then return slot.longAlternative or slot.alternative or 0 end
 		if keepID ~= nil and slot.coveredBy ~= nil and slot.coveredBy[keepID] then
 			return slot.nextAlternative or 0
 		end
 		return slot.alternative or 0
 	end
 
-	-- slot capacity: a class has "hours" slots per day; the episodes of one
-	-- series cannot all take the same class on the same day
-	local claimed = {}
 	local gain = 0
 	local used = {}
 	for _, days in ipairs(AIEvaluate.BroadcastPlan(episodes, firstDay, limit)) do
@@ -475,24 +491,25 @@ function AIEvaluate.LicenceGrossValue(env, licence, personality, skill)
 				best = { slot = live, value = value, gain = (value - (live.alternative or 0)) * blocks }
 			else
 				for i, slot in ipairs(env.slotClasses or {}) do
-					local key = i * 1000 + day
-					if classValues[i] ~= nil and (claimed[key] or 0) < (slot.hours or 1) then
+					if classValues[i] ~= nil then
 						local value = classValues[i] * ratios[k]
 						local slotGain = (value - alternativeOf(slot, day)) * blocks
-						if best == nil or slotGain > best.gain then best = { slot = slot, value = value, gain = slotGain, key = key } end
+						if best == nil or slotGain > best.gain then best = { slot = slot, value = value, gain = slotGain } end
 					end
 				end
 			end
 			if best ~= nil and best.gain > 0 then
-				if best.key ~= nil then claimed[best.key] = (claimed[best.key] or 0) + 1 end
 				gain = gain + best.gain * AIEvaluate.BroadcastWeight(day, planDays)
-				table.insert(used, { day = day, hour = best.slot.hour, value = best.value, gain = best.gain, slot = best.slot, nearTerm = day < planDays })
+				table.insert(used, { day = day, hour = best.slot.hour, value = best.value, gain = best.gain, slot = best.slot, nearTerm = day < coverDays })
 			end
 		end
 	end
 
 	local weight = AIEvaluate.PersonalityWeight(env, licence, personality)
 	if env.licenceWeight then weight = weight * env.licenceWeight(licence) end
+	if env.bettyPointsOf then
+		weight = weight * AIEvaluate.BettyWeight(env.bettyPointsOf(licence), personality, env.phase)
+	end
 	return gain * weight + AIEvaluate.RESALE_SHARE * env.price(licence), used
 end
 
@@ -501,6 +518,56 @@ end
 function AIEvaluate.LicenceWorth(env, licence, personality, skill)
 	local gross = AIEvaluate.LicenceGrossValue(env, licence, personality, skill)
 	return gross - env.price(licence)
+end
+
+
+-- Betty points of one broadcast of a programme, as the engine scores it
+-- (TBetty.CalculateProgrammeScore without the hour modifier and without
+-- the per-programme Betty modifiers): only facts of the licence itself
+-- (genre, flags, quality). info: {blocks, quality, culture, trash, paid,
+-- eroticGenre, eroticSubGenre, women, live}
+function AIEvaluate.BettyPoints(info)
+	if info == nil then return 0 end
+	local blocks = math.max(1, info.blocks or 1)
+	local points = 0
+	if info.eroticGenre and not info.women then
+		points = -20 * blocks
+	elseif info.eroticSubGenre and not info.women then
+		points = -10 * blocks
+	elseif info.paid then
+		points = -5 * blocks
+	elseif info.trash then
+		points = -3 * blocks
+	elseif info.culture then
+		points = 100 * (info.quality or 0)
+	end
+	if blocks > 1 then points = points / blocks * 1.1 ^ (blocks - 1) end
+	if info.live then points = points * 1.1 end
+	return points
+end
+
+
+-- licence worth factor for Betty points: stronger with an image-minded
+-- personality (ImageWeight: profitImage, Image style, phase)
+function AIEvaluate.BettyWeight(points, personality, phase)
+	local imageWeight = AIEvaluate.ImageWeight(personality, phase) / AIEvaluate.IMAGE_SCALE
+	local weight = 1 + AIEvaluate.BETTY_WEIGHT_PER_POINT * imageWeight * (points or 0)
+	return math.max(AIEvaluate.BETTY_WEIGHT_MIN, math.min(AIEvaluate.BETTY_WEIGHT_MAX, weight))
+end
+
+
+-- money to keep after buying a licence: fixed costs (stations, credit
+-- interest, ...) of the next RESERVE_DAYS plus an expansion share
+function AIEvaluate.BuyReserve(money, fixedCostsPerDay, personality)
+	local drive = (personality and personality.expansionDrive) or 5
+	local reserve = AIEvaluate.RESERVE_DAYS * math.max(0, fixedCostsPerDay or 0)
+	return reserve + AIEvaluate.RESERVE_SHARE_PER_EXPANSION * drive * math.max(0, money or 0)
+end
+
+
+-- whether paying the price keeps the reserve (never into credit)
+function AIEvaluate.CanAfford(price, money, reserve)
+	return (money or 0) - price >= math.max(0, reserve or 0)
 end
 
 

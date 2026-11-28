@@ -31,10 +31,6 @@ local ALTERNATIVE_CANDIDATES = 3
 -- it with infomercials or reruns. Its alternative is this share of the
 -- best own licence rated for it.
 local UNCOVERED_SHARE = 0.5
--- Betty hates erotic programmes (-20 points per block, game.betty.bmx)
--- and likes culture; the value model does not see her love
-local EROTIC_WEIGHT = 0.2
-local CULTURE_WEIGHT = 1.3
 
 _G["TaskMovieDistributor"] = class(AITask, function(c)
 	AITask.init(c)	-- must init base!
@@ -284,8 +280,18 @@ function TaskMovieDistributor.WrapLicence(licence, market, withoutTargetGroups)
 		price = licence.GetPrice(TVT.ME),
 		genre = licence.GetGenre(),
 		targetGroups = groups,
-		culture = data.IsCulture() > 0,
-		erotic = (licence.GetGenre() == TVT.Constants.ProgrammeGenre.Erotic or data.HasSubGenre(TVT.Constants.ProgrammeGenre.Erotic) > 0)
+		-- facts Betty scores (TBetty.CalculateProgrammeScore); 128 = women
+		betty = {
+			blocks = data.GetBlocks(2),
+			quality = episode.GetQuality(),
+			culture = data.IsCulture() > 0,
+			trash = data.IsTrash() > 0,
+			paid = data.IsPaid() > 0,
+			live = data.IsLive() > 0,
+			eroticGenre = data.GetGenre() == TVT.Constants.ProgrammeGenre.Erotic,
+			eroticSubGenre = data.HasSubGenre(TVT.Constants.ProgrammeGenre.Erotic) > 0,
+			women = data.HasTargetGroup(128) > 0
+		}
 	}
 end
 
@@ -379,7 +385,7 @@ end
 
 
 -- coverage of each slot class by owned licences: a class needs
--- hours x planDays blocks of programme within the plan days; owned
+-- hours x AIEvaluate.COVERAGE_DAYS blocks of programme; owned
 -- licences are given to the classes (best class first, best licence by
 -- the cheap heuristic first, then rated by value). alternative = value
 -- per block of the weakest licence needed to cover the class (the one a
@@ -391,10 +397,9 @@ end
 -- own: own candidates (GetOwnCandidates), usedIDs: licence IDs taken
 function TaskMovieDistributor:SetSlotAlternatives(env, classes, own, usedIDs)
 	local player = getPlayer()
-	local planDays = (player.Skill and player.Skill.planDays) or 1
 	for _, class in ipairs(classes) do
 		class.alternative = 0
-		local need = (class.hours or 1) * planDays
+		local need = (class.hours or 1) * AIEvaluate.COVERAGE_DAYS
 		-- own is sorted by the cheap heuristic (see GetOwnCandidates)
 		local candidates = {}
 		for _, luaLicence in ipairs(own) do
@@ -482,11 +487,8 @@ function TaskMovieDistributor:GetBuyEnv()
 	env.targetGroupsOf = function(luaLicence) return luaLicence.targetGroups end
 	env.broadcastLimit = function(luaLicence) return luaLicence.broadcastLimit end
 	env.canBroadcastAt = TaskMovieDistributor.CanBroadcastAt
-	env.licenceWeight = function(luaLicence)
-		if luaLicence.erotic then return EROTIC_WEIGHT end
-		if luaLicence.culture then return CULTURE_WEIGHT end
-		return 1
-	end
+	-- Betty's view of the programme (AIEvaluate.BettyPoints)
+	env.bettyPointsOf = function(luaLicence) return AIEvaluate.BettyPoints(luaLicence.betty) end
 
 	local own = self:GetOwnCandidates()
 	self:SetSlotAlternatives(env, classes, own, {})
@@ -550,6 +552,14 @@ function TaskMovieDistributor:AppraiseLicence(licence, maxPrice, maxPricePerBloc
 	}
 	licenceWorths[id] = entry
 	return entry
+end
+
+
+-- money to keep after a licence purchase (AIEvaluate.BuyReserve)
+function TaskMovieDistributor:BuyReserve(money)
+	local player = getPlayer()
+	local fixedCosts = (player.Budget and player.Budget.CurrentFixedCosts) or 0
+	return AIEvaluate.BuyReserve(money, fixedCosts, player.Personality)
 end
 
 
@@ -1114,6 +1124,12 @@ function JobBuyMovies:Tick()
 				seriesOverBudgetOk = 0
 				doBuy = 1
 			end
+			-- stations and running costs first: never into the reserve
+			local money = TVT:GetMoney()
+			if doBuy == 1 and not AIEvaluate.CanAfford(priceToPay, money, self.Task:BuyReserve(money)) then
+				self:LogDebug("Not buying " .. v:GetTitle() .. ": keeps the money reserve")
+				doBuy = 0
+			end
 			if doBuy == 1 then
 				self:LogInfo("Buying licence: " .. v:GetTitle() .. " (" .. v:GetId() .. ") - Price: " .. priceToPay..", worth: " .. math.floor(entry.worth) .. ", Quality: ".. v.GetQuality()..", MaxTop: "..v.GetMaxTopicality())
 				if TVT.md_doBuyProgrammeLicence(v:GetId()) == TVT.RESULT_OK then
@@ -1195,7 +1211,8 @@ function JobBidAuctions:Tick()
 			elseif tooEarly and not outbidLicences[id] then
 				-- wait
 			elseif entry.allowed ~= false and nextBid > 0 and nextBid <= entry.maxBid
-			       and nextBid <= self.Task.CurrentBudget and nextBid <= self.Task.CurrentBargainBudget then
+			       and nextBid <= self.Task.CurrentBudget and nextBid <= self.Task.CurrentBargainBudget
+			       and AIEvaluate.CanAfford(nextBid, TVT:GetMoney(), self.Task:BuyReserve(TVT:GetMoney())) then
 				self:LogInfo("[Licence auction] placing bet for: " .. v:GetTitle() .. " (id=" .. id .. ", bid=" .. nextBid .. ", max bid=" .. entry.maxBid .. ", worth=" .. math.floor(entry.worth) .. ")")
 				TVT.md_doBidAuctionProgrammeLicence(id)
 				if TVT.md_GetAuctionProgrammeLicenceHighestBidder(auctionIndex) == TVT.ME then

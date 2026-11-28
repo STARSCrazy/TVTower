@@ -111,16 +111,22 @@ function JobSellMovies:Tick()
 	local movies = {}
 	local case = {}
 	local allIds = {}
+	-- top-level available licences (a series counts once) and how many
+	-- of them are marked for selling
+	local stockCount = 0
+	local pendingCount = 0
 	for i=0, (nArchive-1)
 	do
 		m = TVT.convertToProgrammeLicence(TVT.ar_GetProgrammeLicence(i).data)
 		if m ~= nil and m.isAvailable() == 1 then
 			table.insert(allIds, m.GetReferenceID())
 			--ignore episodes/collection-elements
+			if m.HasParentLicence()==0 then stockCount = stockCount + 1 end
 			if m.HasParentLicence()==0 and m.isTradeable() > 0 then
 				vm = newarchivedMovie(m)
 				self:LogTrace("# found "..vm.Title.." (guid="..vm.GUID.."  id="..vm.Id.."), planned: "..tostring(vm.planned))
 				if table.contains(toSell, vm.referenceId) then
+					pendingCount = pendingCount + 1
 					if (vm.relativeTopicality > 0.95 or vm.maxTopicality < 0.35) and vm.planned <= 0 then
 						self:LogInfo("  placing "..vm.Title.." (max topicality "..vm.maxTopicality.. ", times run " ..vm.timesRun ..") into suitcase for selling")
 						table.insert(case, vm)
@@ -133,7 +139,7 @@ function JobSellMovies:Tick()
 	end
 
 	--remove elements already sold
-	for i=#toSell, 0, -1
+	for i=#toSell, 1, -1
 	do
 		if not table.contains(allIds, toSell[i]) then
 			table.remove(toSell, i)
@@ -153,41 +159,34 @@ function JobSellMovies:Tick()
 
 	-- sell the licences whose sale brings more than keeping them
 	-- (AIEvaluate.SellWorth < 0), most negative first, while fewer than
-	-- MAX_PENDING_SALES are pending; the minimum stock counts all archived
-	-- licences, not only the sellable ones
-	local rated = false
-	while toSellCount < MAX_PENDING_SALES and nArchive - toSellCount > minLicenceCount do
-		if not rated then
-			local env = self:GetSellEnv()
-			local player = getPlayer()
-			for _, vm in ipairs(movies) do
-				local luaLicence = TaskMovieDistributor.WrapLicence(vm.licence, false, true)
-				if luaLicence ~= nil then
-					vm.sellWorth = AIEvaluate.SellWorth(env, luaLicence, player.Personality, player.Skill)
-				end
-			end
-			rated = true
-		end
-		local newLicenceToSell = self:FindLicenceToSell(movies)
-		if newLicenceToSell == nil then break end
-
-		self:LogInfo("mark worst licence for selling: "..newLicenceToSell.Title .. " (sell worth " .. math.floor(newLicenceToSell.sellWorth) .. ")")
-		table.insert(toSell, newLicenceToSell.referenceId)
-		toSellCount = toSellCount + 1
-
-		local childCount =  newLicenceToSell.licence:GetSubLicenceCount()
-		if childCount > 0 then
-			for i=0, (childCount-1)
-			do
-				local child = newLicenceToSell.licence:GetSubLicenceAtIndex(i)
-				if child ~= nil then
-					table.insert(toSell, child:GetReferenceID())
-					toSellCount = toSellCount + 1
-				end
+	-- MAX_PENDING_SALES are pending and the stock stays above the minimum
+	local maxNew = math.min(MAX_PENDING_SALES - pendingCount, stockCount - pendingCount - minLicenceCount)
+	if maxNew > 0 and #movies > 0 then
+		local env = self:GetSellEnv()
+		local player = getPlayer()
+		for _, vm in ipairs(movies) do
+			local luaLicence = TaskMovieDistributor.WrapLicence(vm.licence, false, true)
+			if luaLicence ~= nil then
+				vm.luaId = luaLicence.Id
+				vm.sellWorth = AIEvaluate.SellWorth(env, luaLicence, player.Personality, player.Skill)
 			end
 		end
+		for _, newLicenceToSell in ipairs(self:PickLicencesToSell(movies, env.slotClasses, maxNew)) do
+			self:LogInfo("mark worst licence for selling: "..newLicenceToSell.Title .. " (sell worth " .. math.floor(newLicenceToSell.sellWorth) .. ")")
+			table.insert(toSell, newLicenceToSell.referenceId)
 
-		table.removeElement(movies, newLicenceToSell)
+			local childCount =  newLicenceToSell.licence:GetSubLicenceCount()
+			if childCount > 0 then
+				for i=0, (childCount-1)
+				do
+					local child = newLicenceToSell.licence:GetSubLicenceAtIndex(i)
+					if child ~= nil then
+						table.insert(toSell, child:GetReferenceID())
+					end
+				end
+			end
+			table.removeElement(movies, newLicenceToSell)
+		end
 	end
 
 	self:LogDebug("# selected for suitcase: "..#case.. ", # marked for selling: " ..#toSell)
@@ -238,6 +237,38 @@ end
 -- ones were bought for a reason
 function JobSellMovies:IsSellable(vm)
 	return vm.timesRun > 0 and vm.planned <= 0
+end
+
+
+-- up to maxCount licences to sell, most negative sell worth first. The
+-- ratings assume all other licences stay: after one sale, licences
+-- covering a class it covered are not sold in the same visit (they may
+-- be needed now). classes: slot classes with coveredBy (luaLicence IDs)
+function JobSellMovies:PickLicencesToSell(movies, classes, maxCount)
+	local picked = {}
+	local blocked = {}
+	local candidates = {}
+	for _, vm in ipairs(movies) do table.insert(candidates, vm) end
+	local function coversBlocked(vm)
+		for i, class in ipairs(classes or {}) do
+			if blocked[i] and class.coveredBy and class.coveredBy[vm.luaId] then return true end
+		end
+		return false
+	end
+	while #picked < maxCount do
+		local free = {}
+		for _, vm in ipairs(candidates) do
+			if not coversBlocked(vm) then table.insert(free, vm) end
+		end
+		local worst = self:FindLicenceToSell(free)
+		if worst == nil then break end
+		table.insert(picked, worst)
+		table.removeElement(candidates, worst)
+		for i, class in ipairs(classes or {}) do
+			if class.coveredBy and class.coveredBy[worst.luaId] then blocked[i] = true end
+		end
+	end
+	return picked
 end
 
 

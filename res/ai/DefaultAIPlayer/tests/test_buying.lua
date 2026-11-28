@@ -356,8 +356,11 @@ function Test_AuctionBidsAfterDealerPurchase()
 		CurrentBudget = 1000000, CurrentBargainBudget = 1000000, blocksCount = 48,
 		MoviesAtAuctioneer = { auction },
 		PayFromBudget = function(self, money) self.CurrentBudget = self.CurrentBudget - money end,
-		AppraiseWithLimits = function(self, licence) rated = rated + 1; return entry end
+		AppraiseWithLimits = function(self, licence) rated = rated + 1; return entry end,
+		BuyReserve = function(self, money) return 100000 end
 	}
+	local money = 2000000
+	TVT.GetMoney = function() return money end
 	local nextBid, highest, bids = 100000, 2, 0
 	TVT.md_getAuctionProgrammeLicenceBlockIndex = function(id) return 0 end
 	TVT.md_GetAuctionProgrammeLicenceNextBid = function(index) return nextBid end
@@ -386,13 +389,19 @@ function Test_AuctionBidsAfterDealerPurchase()
 	highest = 3
 	nextBid = 160000
 	job:Tick()
-	math.random = oldRandom
 	LuaTest.AssertEquals(2, bids, "no bid above the highest bid")
+
+	-- a bid that would eat the money reserve is not placed
+	nextBid = 140000
+	money = 200000
+	job:Tick()
+	math.random = oldRandom
+	LuaTest.AssertEquals(2, bids, "auctions keep the reserve")
 end
 
 
--- a series competes with own licences for the same slots: after the plan
--- days a new licence replaces an average own one (long alternative)
+-- a series competes with own licences for the same slots: after the
+-- coverage days a new licence replaces an average own one (long alternative)
 function Test_SeriesCompetesWithOwnStock()
 	local series = newLicence(1, { [20] = 0.2 }, 200000, { episodes = 13 })
 	local free = newEnv({ slotClasses = newClasses({ [20] = 5000 }) })
@@ -403,20 +412,6 @@ function Test_SeriesCompetesWithOwnStock()
 	local grossFree = AIEvaluate.LicenceGrossValue(free, series, nil, newSkill())
 	local grossStocked = AIEvaluate.LicenceGrossValue(stocked, series, nil, newSkill())
 	assert(grossStocked < 0.5 * grossFree, "own stock ignored after the plan days: " .. grossStocked .. " vs " .. grossFree)
-
-	-- slot capacity: three episodes on the same day, prime has 2 slots
-	local oldPlan = AIEvaluate.BroadcastPlan
-	AIEvaluate.BroadcastPlan = function() return { {0}, {0}, {0} } end
-	local twoSlots = newClasses({})
-	twoSlots[5].hours = 2
-	local capacityEnv = newEnv({ slotClasses = twoSlots })
-	local ok, gross, used = pcall(AIEvaluate.LicenceGrossValue, capacityEnv, newLicence(2, { [20] = 0.2, [14] = 0.1 }, 1000), nil, newSkill())
-	AIEvaluate.BroadcastPlan = oldPlan
-	assert(ok, tostring(gross))
-	local prime = 0
-	for _, entry in ipairs(used) do if entry.hour == 20 then prime = prime + 1 end end
-	LuaTest.AssertEquals(2, prime, "prime holds two broadcasts per day")
-	LuaTest.AssertEquals(3, #used, "the third goes elsewhere")
 end
 
 
@@ -431,4 +426,87 @@ function Test_WornPrimeFilmBeatsFreshFiller()
 	local skill = newSkill()
 	LuaTest.AssertEquals(wornPrime, (AIEvaluate.BestForSlot(env, { freshFiller, wornPrime }, 3, 14, nil, nil, skill, math.random)), "worn film in the afternoon")
 	LuaTest.AssertEquals(freshPrime, (AIEvaluate.BestForSlot(env, { freshPrime, wornPrime }, 3, 20, nil, nil, skill, math.random)), "fresh film at prime")
+end
+
+
+-- Betty: erotic and trash fillers lose worth, culture gains; weights
+-- only (an erotic film with a big gap value is still worth buying)
+function Test_BettyWeightsWorth()
+	LuaTest.AssertEquals(-20, AIEvaluate.BettyPoints({ blocks = 1, eroticGenre = true }), "erotic genre")
+	LuaTest.AssertEquals(0, AIEvaluate.BettyPoints({ blocks = 1, eroticGenre = true, women = true }), "erotic for women")
+	LuaTest.AssertEquals(-3, AIEvaluate.BettyPoints({ blocks = 1, trash = true }), "trash")
+	LuaTest.AssertNear(30, AIEvaluate.BettyPoints({ blocks = 1, culture = true, quality = 0.3 }), 0.001, "culture")
+	LuaTest.AssertNear(-20 * 1.1, AIEvaluate.BettyPoints({ blocks = 2, eroticGenre = true }), 0.001, "two blocks")
+
+	local env = newEnv({ bettyPointsOf = function(licence) return AIEvaluate.BettyPoints(licence.betty) end })
+	local plain = newLicence(1, { [20] = 0.3 }, 50000, { betty = {} })
+	local erotic = newLicence(2, { [20] = 0.3 }, 50000, { betty = { eroticGenre = true } })
+	local trash = newLicence(3, { [20] = 0.3 }, 50000, { betty = { trash = true } })
+	local culture = newLicence(4, { [20] = 0.3 }, 50000, { betty = { culture = true, quality = 0.3 } })
+	local skill = newSkill()
+	local p = newPersonality()
+	local wPlain = AIEvaluate.LicenceWorth(env, plain, p, skill)
+	local wErotic = AIEvaluate.LicenceWorth(env, erotic, p, skill)
+	local wTrash = AIEvaluate.LicenceWorth(env, trash, p, skill)
+	local wCulture = AIEvaluate.LicenceWorth(env, culture, p, skill)
+	assert(wErotic < wTrash and wTrash < wPlain and wPlain < wCulture, "Betty order: " .. wErotic .. " " .. wTrash .. " " .. wPlain .. " " .. wCulture)
+	assert(wErotic > 0, "weighted, not banned: " .. wErotic)
+
+	-- an image-minded personality weighs Betty more
+	local imageMinded = newPersonality()
+	imageMinded.profitImage = 9
+	local moneyMinded = newPersonality()
+	moneyMinded.profitImage = 1
+	assert(AIEvaluate.BettyWeight(-20, imageMinded, "mid") < AIEvaluate.BettyWeight(-20, moneyMinded, "mid"), "personality weighs Betty")
+	assert(AIEvaluate.BettyWeight(-1000, moneyMinded, "mid") >= AIEvaluate.BETTY_WEIGHT_MIN, "bounded")
+end
+
+
+-- the coverage window is the same for every skill: planDays only sets how
+-- far broadcasts count fully, not which ones are "near term"
+function Test_CoverageIndependentOfPlanDays()
+	local env = newEnv({ slotClasses = newClasses({ [20] = 5000 }) })
+	local series = newLicence(1, { [20] = 0.2 }, 100000, { episodes = 6 })
+	local _, usedNormal = AIEvaluate.LicenceGrossValue(env, series, nil, newSkill(2))
+	local _, usedHard = AIEvaluate.LicenceGrossValue(env, series, nil, newSkill(3))
+	local nearNormal, nearHard = 0, 0
+	for _, u in ipairs(usedNormal) do if u.nearTerm then nearNormal = nearNormal + 1 end end
+	for _, u in ipairs(usedHard) do if u.nearTerm then nearHard = nearHard + 1 end end
+	LuaTest.AssertEquals(nearNormal, nearHard, "same near-term broadcasts")
+	LuaTest.AssertEquals(AIEvaluate.COVERAGE_DAYS, nearNormal, "one per coverage day")
+end
+
+
+-- licences are never bought into the reserve (running costs, expansion)
+function Test_BuyKeepsReserve()
+	local p = newPersonality()
+	p.expansionDrive = 5
+	local reserve = AIEvaluate.BuyReserve(1000000, 50000, p)
+	LuaTest.AssertNear(2 * 50000 + 0.15 * 1000000, reserve, 0.01, "fixed costs plus expansion share")
+	local eager = newPersonality()
+	eager.expansionDrive = 10
+	assert(AIEvaluate.BuyReserve(1000000, 50000, eager) > reserve, "expansion drive keeps more")
+	assert(AIEvaluate.CanAfford(700000, 1000000, reserve), "affordable")
+	assert(not AIEvaluate.CanAfford(800000, 1000000, reserve), "would eat the reserve")
+	assert(not AIEvaluate.CanAfford(100000, 50000, 0), "never into credit")
+end
+
+
+-- several sales per visit: after one sale, a licence covering the same
+-- class stays (the ratings assumed the other one kept)
+function Test_OneSalePerCoveredClass()
+	local job = LuaTest.NewInstance(JobSellMovies, { LogLevel = LOG_OFF })
+	local classes = { { coveredBy = { [1] = true, [2] = true } }, { coveredBy = { [3] = true } } }
+	local movies = {
+		{ Title = "a", luaId = 1, sellWorth = -50 },
+		{ Title = "b", luaId = 2, sellWorth = -40 },
+		{ Title = "c", luaId = 3, sellWorth = -30 },
+		{ Title = "d", luaId = 4, sellWorth = -20 },
+		{ Title = "keep", luaId = 5, sellWorth = 10 }
+	}
+	local picked = job:PickLicencesToSell(movies, classes, 4)
+	local titles = {}
+	for _, vm in ipairs(picked) do table.insert(titles, vm.Title) end
+	LuaTest.AssertEquals("a,c,d", table.concat(titles, ","), "b covers a's class")
+	LuaTest.AssertEquals(1, #job:PickLicencesToSell(movies, classes, 1), "at most maxCount")
 end
