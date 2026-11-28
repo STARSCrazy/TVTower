@@ -63,6 +63,7 @@ Type TNetworkHelperBase
 	Method SendFigureChangeTarget:int(figureGUID:string, x:int, y:int, forceChange:int) abstract
 	Method ReceiveFigureChangeTarget( obj:TNetworkObject ) abstract
 
+	Method SendGameSettings() abstract
 	Method SendPrepareGame() abstract
 
 	Method SendStartGame() abstract

@@ -49,11 +49,7 @@ Function ClientEventHandler(client:TNetworkclient,id:Int, networkObject:TNetwork
 			endif
 
 			'send others all important extra game data
-			local gameData:TNetworkObject = TNetworkObject.Create( TNetworkHelperBase.NET_GAMESETTINGS )
-			gameData.setInt(1, GetPlayerCollection().playerID)
-			gameData.setInt(2, GetGameBase().GetRandomizerBase() )
-			'TODO: add game settings/rules
-			Network.BroadcastNetworkObject( gameData, NET_PACKET_RELIABLE )
+			GetNetworkHelper().SendGameSettings()
 
 
 		case NET_JOINRESPONSE
@@ -83,6 +79,7 @@ Function ClientEventHandler(client:TNetworkclient,id:Int, networkObject:TNetwork
 			local hostPlayerID:int = NetworkObject.getInt(1)
 			local randomSeedValue:int = NetworkObject.getInt(2)
 			GetGameBase().SetRandomizerBase( randomSeedValue )
+			GameRules.broadcastMode = NetworkObject.getInt(3, TGameRules.BROADCASTMODE_24H)
 
 
 		case TNetworkHelperBase.NET_PREPAREGAME
@@ -584,7 +581,19 @@ Type TNetworkHelper extends TNetworkHelperBase
 	End Method
 	
 
+	'send game settings/rules chosen by the host
+	Method SendGameSettings()
+		local gameData:TNetworkObject = TNetworkObject.Create( TNetworkHelperBase.NET_GAMESETTINGS )
+		gameData.setInt(1, GetPlayerCollection().playerID)
+		gameData.setInt(2, GetGameBase().GetRandomizerBase() )
+		gameData.setInt(3, GameRules.broadcastMode)
+		Network.BroadcastNetworkObject( gameData, NET_PACKET_RELIABLE )
+	End Method
+
+
 	Method SendPrepareGame()
+		'the host might have changed settings since a client joined
+		SendGameSettings()
 		print "[NET] inform all to switch gamestate"
 		Network.BroadcastNetworkObject( TNetworkObject.Create( NET_PREPAREGAME ), NET_PACKET_RELIABLE )
 	End Method

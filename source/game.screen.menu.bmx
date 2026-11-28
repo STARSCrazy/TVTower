@@ -98,7 +98,6 @@ Type TScreen_GameSettings Extends TGameScreen
 		Local checkboxHeight:Int = 0
 		gui24HoursDay = New TGUICheckBox.Create(New SVec2I(xCol1, 0), New SVec2I(280, 0), "", name)
 		gui24HoursDay.SetChecked(True, False)
-		gui24HoursDay.disable() 'option not implemented
 		checkboxHeight :+ gui24HoursDay.GetScreenRect().GetH()
 
 		guiStartWithCredit = New TGUICheckBox.Create(New SVec2I(xCol1, 0 + checkboxHeight), New SVec2I(280, 0), "", name)
@@ -482,6 +481,13 @@ Type TScreen_GameSettings Extends TGameScreen
 					GetGameBase().mission = null
 					GameRules.devConfig = GameRules.devConfigBackup.Copy()
 					GameRules.randomizeLicenceAttributes = guiRandomizeLicence.isChecked()
+					'the checkbox is the source of truth for the broadcast mode
+					'(no stale value from a previous game); missions force 24h below
+					If gui24HoursDay.isChecked()
+						GameRules.broadcastMode = TGameRules.BROADCASTMODE_24H
+					Else
+						GameRules.broadcastMode = TGameRules.BROADCASTMODE_CLASSIC
+					EndIf
 					If Not GetGameBase().networkgame And Not GetGameBase().onlinegame
 						TLogger.Log("Game", "Start a new singleplayer game", LOG_DEBUG)
 
@@ -497,6 +503,7 @@ Type TScreen_GameSettings Extends TGameScreen
 							'GameRules.startGameWithCredit = False 'let player decide
 							'GetGameBase().SetRandomizerBase( 0 ) ' let player decide
 							GameRules.randomizeLicenceAttributes = True
+							GameRules.broadcastMode = TGameRules.BROADCASTMODE_24H
 							GameRules.devConfig.AddInt("DEV_DATABASE_LICENCE_RANDOM_REVIEW", 15)
 							GameRules.devConfig.AddInt("DEV_DATABASE_LICENCE_RANDOM_SPEED", 15)
 							GameRules.devConfig.AddInt("DEV_DATABASE_LICENCE_RANDOM_OUTCOME", 15)
@@ -745,6 +752,13 @@ Type TScreen_GameSettings Extends TGameScreen
 					GameRules.startGameWithCredit = sender.isChecked()
 			Case guiRandomizeLicence
 					GameRules.randomizeLicenceAttributes = sender.isChecked()
+			Case gui24HoursDay
+					'checked = 24h gameday, unchecked = classic broadcast mode
+					If sender.isChecked()
+						GameRules.broadcastMode = TGameRules.BROADCASTMODE_24H
+					Else
+						GameRules.broadcastMode = TGameRules.BROADCASTMODE_CLASSIC
+					EndIf
 		End Select
 
 		'only inform when in settings menu
@@ -954,6 +968,9 @@ endrem
 			If Not GetGameBase().isGameLeader()
 				guiGameTitle.disable()
 				guiAnnounce.disable()
+				gui24HoursDay.disable()
+			Else
+				gui24HoursDay.enable()
 			EndIf
 		Else
 			guiAnnounce.hide()
