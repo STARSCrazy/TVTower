@@ -6,6 +6,7 @@ ENDREM
 SuperStrict
 Import "Dig/base.util.event.bmx"
 Import "game.gameobject.bmx"
+Import "game.gamerules.bmx"
 Import "game.world.worldtime.bmx"
 Import "game.programme.programmelicence.bmx"
 Import "game.programme.adcontract.bmx"
@@ -501,6 +502,8 @@ Type TPlayerProgrammePlan {_exposeToLua="selected"}
 	Function IsUseableTimeSlot:Int(slotType:Int=0, day:Int=-1, hour:Int=-1, currentDay:Int=-1, currentHour:Int=-1, currentMinute:Int=-1)
 		FixDayHour(day, hour)
 		FixDayHour(currentDay, currentHour)
+		'slots outside of the broadcast window (classic mode) are blocked
+		If Not GameRules.IsBroadcastHour(hour) Then Return False
 		If currentMinute = -1 Then currentMinute = GetWorldTime().getDayMinute()
 
 		'convert to total hour
@@ -989,6 +992,12 @@ Type TPlayerProgrammePlan {_exposeToLua="selected"}
 		if not obj.IsOwner(owner) then return False
 
 		FixDayHour(day, hour)
+
+		'every occupied block has to be inside the broadcast window
+		'(classic mode: multi block programmes must end by closing time)
+		For Local i:Int = 0 To obj.GetBlocks(slotType) - 1
+			If Not GameRules.IsBroadcastHour((hour + i) Mod 24) Then Return -1
+		Next
 
 		'check live programme or potential time slot limits
 		if not obj.GetSource().CanStartBroadcastAtTime(slotType, day, hour)
