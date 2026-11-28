@@ -511,9 +511,39 @@ function TaskSchedule:GetEvaluationEnv()
 		return 1
 	end
 
+	-- Betty's view of a programme (AIEvaluate.BettyPoints), per licence
+	-- and day (licence facts and the quality of the day)
+	local bettyCache = {}
+	env.bettyPointsOf = function(luaLicence)
+		if luaLicence.betty ~= nil then return AIEvaluate.BettyPoints(luaLicence.betty) end
+		local id = luaLicence.Id or luaLicence.licence.GetID()
+		if bettyCache[id] == nil then
+			bettyCache[id] = AIEvaluate.BettyPoints(TaskSchedule.BettyFacts(luaLicence.licence, luaLicence.blocks))
+		end
+		return bettyCache[id]
+	end
+
 	self:UpdateEvaluationEnv(env, hourKey)
 	evaluationEnv = env
 	return env
+end
+
+
+-- facts Betty scores (TBetty.CalculateProgrammeScore) of a licence
+-- (an episode for series); 128 = women
+function TaskSchedule.BettyFacts(licence, blocks)
+	local data = licence.GetData()
+	return {
+		blocks = blocks or data.GetBlocks(2),
+		quality = licence.GetQuality(),
+		culture = data.IsCulture() > 0,
+		trash = data.IsTrash() > 0,
+		paid = data.IsPaid() > 0,
+		live = data.IsLive() > 0,
+		eroticGenre = data.GetGenre() == TVT.Constants.ProgrammeGenre.Erotic,
+		eroticSubGenre = data.HasSubGenre(TVT.Constants.ProgrammeGenre.Erotic) > 0,
+		women = data.HasTargetGroup(128) > 0
+	}
 end
 
 

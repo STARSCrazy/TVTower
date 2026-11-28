@@ -41,8 +41,8 @@
 --   broadcastLimit(licence) (optional)  broadcasts left (-1/nil: no limit)
 --   topicalityRefresh(licence, maxTop) (optional) refresh per day
 --   licenceWeight(licence) (optional)   extra preference factor
---   bettyPointsOf(licence) (optional)   Betty points of one broadcast
---                                       (see BettyPoints)
+--   bettyPointsOf(licence) (optional)   Betty points of a broadcast hour
+--                                       (see BettyPoints, BettyFactor)
 --   licence.topicality/maxTopicality/timesRun (luaLicence fields, optional)
 --   genreOf(licence) (optional)         genre for the personality weight
 --   targetGroupsOf(licence) (optional)  list of target groups (weights)
@@ -240,8 +240,12 @@ function AIEvaluate.ProgrammeValue(env, licence, day, hour, prev, personality, s
 	local imageFactor = 1
 	if env.imageFactor then imageFactor = env.imageFactor(licence) end
 	local image = money * AIEvaluate.ImageWeight(personality, env.phase) * imageFactor
+	local betty = 0
+	if env.bettyPointsOf then
+		betty = money * AIEvaluate.BettyFactor(env.bettyPointsOf(licence), hour, personality, env.phase)
+	end
 
-	return money + image - loss
+	return money + image + betty - loss
 end
 
 
@@ -313,14 +317,17 @@ AIEvaluate.MAX_TOPICALITY_LOSS = {0.03, 0.072, 0.132, 0.222, 0.342, 0.432, 0.492
 -- count fully (BroadcastWeight). Benches: with planDays here hard bought
 -- more and earlier than normal and lost reach and prime share.
 AIEvaluate.COVERAGE_DAYS = 2
--- Betty: licence worth factor per Betty point (x image weight of the
--- personality and phase), kept within these bounds (a weight, no ban)
+-- Betty: share of the broadcast money added per Betty point of a
+-- broadcast hour (x engine hour modifier, x Betty weight of personality
+-- and phase), kept within these bounds (a weight, no ban). Part of
+-- ProgrammeValue, so it steers both buying and the schedule.
 -- (Betty points come almost only from these licence facts: the engine's
 -- per-programme Betty modifiers are set for 1-2 database entries)
--- (benches: doubling these did not raise Betty's love, it cost score)
-AIEvaluate.BETTY_WEIGHT_PER_POINT = 0.025
-AIEvaluate.BETTY_WEIGHT_MIN = 0.3
-AIEvaluate.BETTY_WEIGHT_MAX = 1.5
+-- (benches: a licence worth factor alone did not raise Betty's love: the
+-- loss came from erotic films aired in prime time and at night)
+AIEvaluate.BETTY_VALUE_PER_POINT = 0.1
+AIEvaluate.BETTY_FACTOR_MIN = -0.7
+AIEvaluate.BETTY_FACTOR_MAX = 0.5
 -- money kept after a licence purchase: this share of a day's fixed costs
 -- (they are paid at midnight; BudgetManager keeps the hour-based part) ...
 -- Benches: 2 days blocked nearly every purchase after day 10 (fixed costs
@@ -329,6 +336,10 @@ AIEvaluate.RESERVE_DAYS = 0.5
 -- ... plus this share of the money per point of expansion drive
 -- (stations come first; licences are never bought on credit)
 AIEvaluate.RESERVE_SHARE_PER_EXPANSION = 0.02
+-- below this many programme blocks in stock the reserve shrinks in
+-- proportion (to zero for an empty archive): an outage costs more than
+-- the reserve protects; each purchase raises the count and so the reserve
+AIEvaluate.EMERGENCY_BLOCKS = 36
 -- a licence is bought only if its worth is at least this share of its
 -- price: money has other uses (stations, prime-time films later)
 AIEvaluate.MIN_WORTH_PER_MONEY = 0.5
@@ -513,9 +524,6 @@ function AIEvaluate.LicenceGrossValue(env, licence, personality, skill)
 
 	local weight = AIEvaluate.PersonalityWeight(env, licence, personality)
 	if env.licenceWeight then weight = weight * env.licenceWeight(licence) end
-	if env.bettyPointsOf then
-		weight = weight * AIEvaluate.BettyWeight(env.bettyPointsOf(licence), personality, env.phase)
-	end
 	return gain * weight + AIEvaluate.RESALE_SHARE * env.price(licence), used
 end
 
@@ -553,21 +561,38 @@ function AIEvaluate.BettyPoints(info)
 end
 
 
--- licence worth factor for Betty points: stronger with an image-minded
--- personality (ImageWeight: profitImage, Image style, phase)
-function AIEvaluate.BettyWeight(points, personality, phase)
-	local imageWeight = AIEvaluate.ImageWeight(personality, phase) / AIEvaluate.IMAGE_SCALE
-	local weight = 1 + AIEvaluate.BETTY_WEIGHT_PER_POINT * imageWeight * (points or 0)
-	return math.max(AIEvaluate.BETTY_WEIGHT_MIN, math.min(AIEvaluate.BETTY_WEIGHT_MAX, weight))
+-- engine hour modifier of Betty points (TBetty.CalculateProgrammeScore)
+function AIEvaluate.BettyHourFactor(hour)
+	if hour ~= nil and hour > 0 and hour < 7 then return 0.75 end
+	if hour ~= nil and hour > 18 then return 1.25 end
+	return 1
+end
+
+
+-- share of the broadcast money a broadcast hour's Betty points are worth:
+-- the profile's Betty weight against its money weight (profitImage, phase:
+-- more in the late phase), bounded (a weight, no ban)
+function AIEvaluate.BettyFactor(points, hour, personality, phase)
+	local bettyWeight = 1
+	if personality ~= nil and AIProfile ~= nil then
+		bettyWeight = AIProfile.PhaseWeight(personality, phase, "betty") / math.max(0.1, AIProfile.PhaseWeight(personality, phase, "money"))
+	end
+	local factor = AIEvaluate.BETTY_VALUE_PER_POINT * bettyWeight * AIEvaluate.BettyHourFactor(hour) * (points or 0)
+	return math.max(AIEvaluate.BETTY_FACTOR_MIN, math.min(AIEvaluate.BETTY_FACTOR_MAX, factor))
 end
 
 
 -- money to keep after buying a licence: fixed costs (stations, credit
 -- interest, ...) of the next RESERVE_DAYS plus an expansion share
-function AIEvaluate.BuyReserve(money, fixedCostsPerDay, personality)
+-- blocksCount (optional): programme blocks in stock, see EMERGENCY_BLOCKS
+function AIEvaluate.BuyReserve(money, fixedCostsPerDay, personality, blocksCount)
 	local drive = (personality and personality.expansionDrive) or 5
 	local reserve = AIEvaluate.RESERVE_DAYS * math.max(0, fixedCostsPerDay or 0)
-	return reserve + AIEvaluate.RESERVE_SHARE_PER_EXPANSION * drive * math.max(0, money or 0)
+	reserve = reserve + AIEvaluate.RESERVE_SHARE_PER_EXPANSION * drive * math.max(0, money or 0)
+	if blocksCount ~= nil and blocksCount < AIEvaluate.EMERGENCY_BLOCKS then
+		reserve = reserve * math.max(0, blocksCount) / AIEvaluate.EMERGENCY_BLOCKS
+	end
+	return reserve
 end
 
 

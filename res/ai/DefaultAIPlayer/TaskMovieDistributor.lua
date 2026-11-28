@@ -280,18 +280,8 @@ function TaskMovieDistributor.WrapLicence(licence, market, withoutTargetGroups)
 		price = licence.GetPrice(TVT.ME),
 		genre = licence.GetGenre(),
 		targetGroups = groups,
-		-- facts Betty scores (TBetty.CalculateProgrammeScore); 128 = women
-		betty = {
-			blocks = data.GetBlocks(2),
-			quality = episode.GetQuality(),
-			culture = data.IsCulture() > 0,
-			trash = data.IsTrash() > 0,
-			paid = data.IsPaid() > 0,
-			live = data.IsLive() > 0,
-			eroticGenre = data.GetGenre() == TVT.Constants.ProgrammeGenre.Erotic,
-			eroticSubGenre = data.HasSubGenre(TVT.Constants.ProgrammeGenre.Erotic) > 0,
-			women = data.HasTargetGroup(128) > 0
-		}
+		-- facts Betty scores (TBetty.CalculateProgrammeScore)
+		betty = TaskSchedule.BettyFacts(episode, data.GetBlocks(2))
 	}
 end
 
@@ -487,8 +477,6 @@ function TaskMovieDistributor:GetBuyEnv()
 	env.targetGroupsOf = function(luaLicence) return luaLicence.targetGroups end
 	env.broadcastLimit = function(luaLicence) return luaLicence.broadcastLimit end
 	env.canBroadcastAt = TaskMovieDistributor.CanBroadcastAt
-	-- Betty's view of the programme (AIEvaluate.BettyPoints)
-	env.bettyPointsOf = function(luaLicence) return AIEvaluate.BettyPoints(luaLicence.betty) end
 
 	local own = self:GetOwnCandidates()
 	self:SetSlotAlternatives(env, classes, own, {})
@@ -555,11 +543,23 @@ function TaskMovieDistributor:AppraiseLicence(licence, maxPrice, maxPricePerBloc
 end
 
 
--- money to keep after a licence purchase (AIEvaluate.BuyReserve)
-function TaskMovieDistributor:BuyReserve(money)
+-- money to keep after a licence purchase (AIEvaluate.BuyReserve);
+-- blocksCount: programme blocks in stock (default: as counted by the schedule)
+function TaskMovieDistributor:BuyReserve(money, blocksCount)
 	local player = getPlayer()
 	local fixedCosts = (player.Budget and player.Budget.CurrentFixedCosts) or 0
-	return AIEvaluate.BuyReserve(money, fixedCosts, player.Personality)
+	if blocksCount == nil then blocksCount = self.blocksCount end
+	return AIEvaluate.BuyReserve(money, fixedCosts, player.Personality, blocksCount)
+end
+
+
+-- programme blocks of a licence (all episodes of a series)
+function TaskMovieDistributor.LicenceBlocks(licence)
+	local blocks = 1
+	local data = licence.GetData and licence.GetData()
+	if data ~= nil then blocks = data.GetBlocks(2) or 1 end
+	local episodes = (licence.GetSubLicenceCount and licence.GetSubLicenceCount()) or 0
+	return blocks * math.max(1, episodes)
 end
 
 
@@ -1104,6 +1104,8 @@ function JobBuyMovies:Tick()
 	end
 
 	local seriesOverBudgetOk = 1
+	-- stock including this visit's purchases (the emergency reserve grows back)
+	local stockBlocks = blocksCount or 0
 	if #buyCandidates == 0 then
 		self:LogInfo("Movieagency does not offer any licences.")
 	end
@@ -1126,7 +1128,7 @@ function JobBuyMovies:Tick()
 			end
 			-- stations and running costs first: never into the reserve
 			local money = TVT:GetMoney()
-			if doBuy == 1 and not AIEvaluate.CanAfford(priceToPay, money, self.Task:BuyReserve(money)) then
+			if doBuy == 1 and not AIEvaluate.CanAfford(priceToPay, money, self.Task:BuyReserve(money, stockBlocks)) then
 				self:LogDebug("Not buying " .. v:GetTitle() .. ": keeps the money reserve")
 				doBuy = 0
 			end
@@ -1134,6 +1136,7 @@ function JobBuyMovies:Tick()
 				self:LogInfo("Buying licence: " .. v:GetTitle() .. " (" .. v:GetId() .. ") - Price: " .. priceToPay..", worth: " .. math.floor(entry.worth) .. ", Quality: ".. v.GetQuality()..", MaxTop: "..v.GetMaxTopicality())
 				if TVT.md_doBuyProgrammeLicence(v:GetId()) == TVT.RESULT_OK then
 					AIEvaluate.ReserveSlots(entry.used)
+					stockBlocks = stockBlocks + TaskMovieDistributor.LicenceBlocks(v)
 				end
 
 				self.Task:PayFromBudget(priceToPay)

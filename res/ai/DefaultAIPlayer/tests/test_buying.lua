@@ -450,15 +450,38 @@ function Test_BettyWeightsWorth()
 	local wTrash = AIEvaluate.LicenceWorth(env, trash, p, skill)
 	local wCulture = AIEvaluate.LicenceWorth(env, culture, p, skill)
 	assert(wErotic < wTrash and wTrash < wPlain and wPlain < wCulture, "Betty order: " .. wErotic .. " " .. wTrash .. " " .. wPlain .. " " .. wCulture)
-	assert(wErotic > 0, "weighted, not banned: " .. wErotic)
+	local cheapErotic = newLicence(5, { [20] = 0.3 }, 5000, { betty = { eroticGenre = true } })
+	local wCheap = AIEvaluate.LicenceWorth(env, cheapErotic, p, skill)
+	assert(wCheap > 0, "weighted, not banned: " .. wCheap)
 
 	-- an image-minded personality weighs Betty more
 	local imageMinded = newPersonality()
-	imageMinded.profitImage = 9
+	imageMinded.profitImage = 90
 	local moneyMinded = newPersonality()
-	moneyMinded.profitImage = 1
-	assert(AIEvaluate.BettyWeight(-20, imageMinded, "mid") < AIEvaluate.BettyWeight(-20, moneyMinded, "mid"), "personality weighs Betty")
-	assert(AIEvaluate.BettyWeight(-1000, moneyMinded, "mid") >= AIEvaluate.BETTY_WEIGHT_MIN, "bounded")
+	moneyMinded.profitImage = 10
+	assert(AIEvaluate.BettyFactor(-3, 20, imageMinded, "mid") < AIEvaluate.BettyFactor(-3, 20, moneyMinded, "mid"), "personality weighs Betty")
+	assert(AIEvaluate.BettyFactor(-1000, 20, imageMinded, "mid") >= AIEvaluate.BETTY_FACTOR_MIN, "bounded")
+	-- the engine's hour modifier: more at prime time, less at night
+	assert(AIEvaluate.BettyFactor(-3, 20, p, "mid") < AIEvaluate.BettyFactor(-3, 3, p, "mid"), "prime time counts more")
+end
+
+
+-- the schedule weighs Betty too (ProgrammeValue): at prime time a plain
+-- film beats an erotic one with a little more audience; with far more
+-- audience the erotic one still wins (a weight, no ban)
+function Test_ScheduleWeighsBetty()
+	local env = newEnv({ bettyPointsOf = function(licence) return AIEvaluate.BettyPoints(licence.betty) end })
+	local p = newPersonality()
+	local plain = newLicence(1, { [20] = 0.30 }, 50000, { betty = {} })
+	local erotic = newLicence(2, { [20] = 0.33 }, 50000, { betty = { eroticGenre = true } })
+	local best = AIEvaluate.BestForSlot(env, { erotic, plain }, 3, 20, nil, p, newSkill())
+	LuaTest.AssertEquals(1, best.Id, "plain film at prime time")
+	local strongErotic = newLicence(3, { [20] = 1.2 }, 50000, { betty = { eroticGenre = true } })
+	best = AIEvaluate.BestForSlot(env, { strongErotic, plain }, 3, 20, nil, p, newSkill())
+	LuaTest.AssertEquals(3, best.Id, "weighted, not banned")
+	local culture = newLicence(4, { [20] = 0.28 }, 50000, { betty = { culture = true, quality = 0.3 } })
+	best = AIEvaluate.BestForSlot(env, { plain, culture }, 3, 20, nil, p, newSkill())
+	LuaTest.AssertEquals(4, best.Id, "culture preferred at a small audience loss")
 end
 
 
@@ -489,6 +512,50 @@ function Test_BuyKeepsReserve()
 	assert(AIEvaluate.CanAfford(1000000 - reserve, 1000000, reserve), "affordable")
 	assert(not AIEvaluate.CanAfford(1000000 - reserve + 1, 1000000, reserve), "would eat the reserve")
 	assert(not AIEvaluate.CanAfford(100000, 50000, 0), "never into credit")
+end
+
+
+-- a poor AI with a near-empty archive still buys a cheap filler (the
+-- reserve shrinks with the stock: an outage is worse); with a full archive
+-- the same purchase keeps the reserve
+local function buyTickWithStock(blocksCount, money)
+	globalPlayer = {
+		hour = 10, money = money, maxTopicalityBlocksCount = 0, coverage = 0.3,
+		Budget = { CurrentFixedCosts = 1000000 }, Personality = newPersonality()
+	}
+	local bought = 0
+	local filler = {
+		GetId = function() return 77 end, GetTitle = function() return "filler" end,
+		GetPrice = function() return 60000 end, isSingle = function() return 1 end,
+		GetQuality = function() return 0.3 end, GetMaxTopicality = function() return 1 end,
+		GetData = function() return { GetBlocks = function() return 2 end } end,
+		GetSubLicenceCount = function() return 0 end
+	}
+	local entry = { worth = 50000, gross = 110000, perMoney = 0.8, maxBid = 80000, used = {}, allowed = true, rated = true }
+	local task = LuaTest.NewInstance(TaskMovieDistributor, {
+		CurrentBudget = 1000000, CurrentBargainBudget = 1000000, blocksCount = blocksCount,
+		MoviesAtDistributor = { filler },
+		PayFromBudget = function(self, m) self.CurrentBudget = self.CurrentBudget - m end,
+		AppraiseWithLimits = function(self, licence) return entry end
+	})
+	TVT.GetMoney = function() return money end
+	TVT.md_doBuyProgrammeLicence = function(id) bought = bought + 1; return TVT.RESULT_OK end
+	TaskMovieDistributor.ForgetWorths()
+	local job = LuaTest.NewInstance(JobBuyMovies, { LogLevel = LOG_OFF, Task = task })
+	job.shouldBuyMovie = function(self, movie) return 1 end
+	job:Prepare({})
+	job:Tick()
+	return bought
+end
+
+function Test_EmergencyBuyIgnoresReserve()
+	-- 300k money, 1M fixed costs per day: the full reserve is above 500k
+	LuaTest.AssertEquals(1, buyTickWithStock(4, 300000), "near-empty archive buys a filler")
+	LuaTest.AssertEquals(0, buyTickWithStock(200, 300000), "full archive keeps the reserve")
+	LuaTest.AssertEquals(0, buyTickWithStock(4, 50000), "never into credit")
+	local p = newPersonality()
+	assert(AIEvaluate.BuyReserve(300000, 1000000, p, 30) > AIEvaluate.BuyReserve(300000, 1000000, p, 4), "reserve grows back with the stock")
+	LuaTest.AssertNear(AIEvaluate.BuyReserve(300000, 1000000, p), AIEvaluate.BuyReserve(300000, 1000000, p, 200), 0.01, "full stock: full reserve")
 end
 
 
