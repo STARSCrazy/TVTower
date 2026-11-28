@@ -15,6 +15,7 @@ Import "game.programmeproducer.specialprogrammes.bmx"
 Import "game.ai.bmx"
 Import "basefunctions_network.bmx"
 Import "game.network.networkhelper.bmx"
+Import "game.classicworkday.bmx"
 ?bmxng
 Import "Dig/base.util.bmxng.objectcountmanager.bmx"
 ?
@@ -117,6 +118,9 @@ Type TGame Extends TGameBase {_exposeToLua="selected"}
 	End Method
 
 	Method SetGameSpeed(timeFactor:Int = 15, reducedBuildingTimeFactor:Int = False) override
+		'classic mode: during closing time the workday controls the clock
+		If Not TClassicWorkday.GetInstance().IsSpeedChangeAllowed() Then Return
+
 		GetWorldTime().SetTimeFactor( timeFactor ) 'same as "modifier * GameRules.worldTimeSpeedPresets[0]"
 		'15 30 180 600
 		'1  2  12  40
@@ -157,6 +161,8 @@ Type TGame Extends TGameBase {_exposeToLua="selected"}
 
 
 	Method EndGame:Int() Override
+		TClassicWorkday.GetInstance().Reset()
+
 		If Self.gamestate = TGame.STATE_RUNNING
 			'start playing the menu music again
 			GetSoundManagerBase().PlayMusicPlaylist("menu")
@@ -193,6 +199,9 @@ Type TGame Extends TGameBase {_exposeToLua="selected"}
 		'set force=true so the gamestate is set even if already in this
 		'state (eg. when loaded)
 		GetGame().SetGamestate(TGame.STATE_RUNNING, True)
+
+		'classic workday state is not saved - every game starts working
+		TClassicWorkday.GetInstance().Reset()
 
 		GetSoundManagerBase().PlayMusicPlaylist("default")
 
@@ -1632,6 +1641,9 @@ endrem
 		'(eg. if loading is done from mainmenu)
 		PrepareFirstGameStart(False)
 
+		'leave a running classic night (restores speed of the old game)
+		TClassicWorkday.GetInstance().Reset()
+
 		'remove all old messages
 		GetToastMessageCollection().RemoveAllMessages()
 	End Function
@@ -2242,6 +2254,13 @@ endrem
 	'Summary: Updates Time, Costs, States ...
 	Method Update(deltaTime:Float=1.0) Override
 		Local worldTime:TWorldTime = GetWorldTime()
+		Local workday:TClassicWorkday = TClassicWorkday.GetInstance()
+
+		'==== CLASSIC WORKDAY ====
+		'before adjusting the time: holds the clock at closing time /
+		'workday start, runs the night fast forward
+		workday.Update()
+
 		'==== ADJUST TIME ====
 		worldTime.Update()
 		GetBuildingTime().Update()
@@ -2273,8 +2292,9 @@ endrem
 		EndIf
 
 		'allow slowdown in rooms
+		'(not while the classic night runs fast forward)
 		If Not GetGame().networkGame
-			If GetPlayer().IsInRoom() 'and not GetPlayer().GetFigure().IsInBuilding()
+			If GetPlayer().IsInRoom() And workday.GetState() <> TClassicWorkday.STATE_NIGHT 'and not GetPlayer().GetFigure().IsInBuilding()
 				If TEntity.globalWorldSpeedFactorMod <> GameConfig.InRoomTimeSlowDownMod
 					GetWorldTime().SetTimeFactorMod(GameConfig.InRoomTimeSlowDownMod)
 					TEntity.globalWorldSpeedFactorMod = GameConfig.InRoomTimeSlowDownMod
@@ -2324,6 +2344,11 @@ endrem
 		'adjustments have to take place
 		worldTime._timeGone :- missedMilliseconds
 
+		'classic mode: stop at closing time / workday start - the
+		'workday holds the clock there (time beyond is discarded, no
+		'minute gets skipped)
+		Local stoppedByWorkday:Int = False
+
 		For Local i:Int = 1 To missedMinutes
 			'add back another gone minute each loop
 			worldTime._timeGone :+ TWorldTime.MINUTELENGTH
@@ -2349,12 +2374,19 @@ endrem
 
 			'minute
 			TriggerBaseEvent(GameEventKeys.Game_OnMinute, New TData.AddLong("time", worldTime.GetTimeGone()))
+
+			If workday.IsTransitionDue()
+				stoppedByWorkday = True
+				Exit
+			EndIf
 		Next
 
 		'reset time of last minute so next update can calculate missed minutes
 		lastTimeMinuteGone = worldTime.GetTimeGone()
 		'add back remainder (what did not fit into a single minute..)
-		worldTime._timeGone :+ (missedMilliseconds - missedMinutes * TWorldTime.MINUTELENGTH)
+		If Not stoppedByWorkday
+			worldTime._timeGone :+ (missedMilliseconds - missedMinutes * TWorldTime.MINUTELENGTH)
+		EndIf
 	End Method
 End Type
 

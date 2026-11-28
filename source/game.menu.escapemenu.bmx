@@ -30,6 +30,8 @@ Type TGUIModalMainMenu Extends TGUIModalWindowChainElement
 			AddChild(buttons[i])
 			AddEventListener( EventManager.RegisterListenerMethod(GUIEventKeys.GUIObject_OnClick, Self, "onButtonClick", buttons[i]) )
 		Next
+		'classic mode: no saving during closing time
+		If Not TClassicWorkday.GetInstance().IsSavingAllowed() Then buttons[2].Disable()
 
 		If guiCaptionTextBox
 			guiCaptionTextBox.SetFont(headerFont)

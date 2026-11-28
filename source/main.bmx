@@ -77,6 +77,7 @@ Import "game.ai.bmx"
 Import "game.database.bmx"
 'Import "game.game.base.bmx"
 Import "game.game.bmx"
+Import "game.classicworkday.bmx"
 Import "game.production.bmx"
 
 Import "game.achievements.bmx"
@@ -955,9 +956,12 @@ Type TApp
 		'eg. the active chat input field
 		'also ignore if there is a modal window opened
 		'if an element has "
+		'classic mode: no input while figures leave and the night runs
+		Local workdayInputLocked:Int = GetGame().gamestate = TGame.STATE_RUNNING And TClassicWorkday.GetInstance().IsInputLocked()
 		If (GetGame().gamestate <> TGame.STATE_RUNNING or (GetCurrentPlayer() AND GetCurrentPlayer().isHotKeysEnabled())) AND ..
 			Not GUIManager.GetKeyboardInputReceiver() And ..
-			Not (App.ExitAppDialogue Or App.EscapeMenuWindow)
+			Not (App.ExitAppDialogue Or App.EscapeMenuWindow) And ..
+			Not workdayInputLocked
 
 			'hotkeys specific for "Dev" or "Not Dev"
 			If GameRules.devMode
@@ -972,7 +976,9 @@ Type TApp
 			'hotkeys which should exist for dev and non-dev
 			'Save game only when in a game
 			If GetGame().gamestate = TGame.STATE_RUNNING
-				If KeyManager.IsHit(KEY_F5) Then TSaveGame.PrepareAutoSave("savegames/quicksave." + GameConfig.GetSavegameExtension())
+				If KeyManager.IsHit(KEY_F5) And TClassicWorkday.GetInstance().IsSavingAllowed()
+					TSaveGame.PrepareAutoSave("savegames/quicksave." + GameConfig.GetSavegameExtension())
+				EndIf
 			EndIf
 
 			If KeyManager.IsHit(KEY_F8)
@@ -992,6 +998,13 @@ Type TApp
 
 
 		TError.UpdateErrors()
+
+		'no clicks into the game (rooms, building, interface) - system
+		'gui like the escape menu was updated already
+		If workdayInputLocked
+			MouseManager.Disable(1)
+			MouseManager.Disable(2)
+		EndIf
 
 		ScreenCollection.UpdateCurrent(GetDeltaTimer().GetDelta())
 
@@ -1064,7 +1077,9 @@ Type TApp
 
 		GUIManager.EndUpdates() 'reset modal window states
 
-		If TSaveGame.toSaveNow
+		'classic mode: saves requested during closing time wait for the
+		'next workday
+		If TSaveGame.toSaveNow And TClassicWorkday.GetInstance().IsSavingAllowed()
 			If TSaveGame.Save(TSaveGame.toSaveUri, "", False) Then TSaveGame.toSaveNow = False
 		EndIf
 
@@ -1443,7 +1458,7 @@ endrem
 			GetBuildingTime()._timeFactor = DEV_FastForward_BuildingTimeSpeedFactorBackup
 		EndIf
 
-		If ff And Not DEV_FastForward
+		If ff And Not DEV_FastForward And TClassicWorkday.GetInstance().IsSpeedChangeAllowed()
 			DEV_FastForward = True
 			DEV_FastForward_SpeedFactorBackup = TEntity.globalWorldSpeedFactor
 			DEV_FastForward_TimeFactorBackup = GetWorldTime()._timeFactor
@@ -1548,6 +1563,26 @@ endrem
 	End Function
 
 
+	'classic mode: simple screen while the night runs fast forward
+	Function RenderWorkdayClosedScreen()
+		If GetGame().gamestate <> TGame.STATE_RUNNING Then Return
+		If TClassicWorkday.GetInstance().GetState() <> TClassicWorkday.STATE_NIGHT Then Return
+
+		Local oldCol:SColor8; GetColor(oldCol)
+		Local oldA:Float = GetAlpha()
+		SetColor 0,0,0
+		SetAlpha 1.0
+		DrawRect(0, 0, GetGraphicsManager().GetWidth(), GetGraphicsManager().GetHeight())
+		SetColor(oldCol)
+		SetAlpha(oldA)
+
+		Local w:Int = GetGraphicsManager().GetWidth()
+		Local h:Int = GetGraphicsManager().GetHeight()
+		GetBitmapFont("default", 24, BOLDFONT).DrawBox(GetLocale("WORKDAY_CLOSED"), 0, h/2 - 50, w, 40, sALIGN_CENTER_CENTER, SColor8.White)
+		GetBitmapFont("default", 18).DrawBox(GetWorldTime().GetFormattedTime(-1, "h:i"), 0, h/2, w, 30, sALIGN_CENTER_CENTER, New SColor8(200, 200, 200))
+	End Function
+
+
 	Function RenderDebugControls()
 		If GetGame().gamestate <> TGame.STATE_RUNNING Then Return
 
@@ -1587,6 +1622,9 @@ endrem
 		GetGameBase().SetCursorAlpha(1.0)
 
 		ScreenCollection.DrawCurrent(GetDeltaTimer().GetTween())
+
+		'=== RENDER CLASSIC CLOSING TIME SCREEN ===
+		RenderWorkdayClosedScreen()
 
 
 		'=== RENDER TOASTMESSAGES ===
@@ -3293,6 +3331,12 @@ Rem
 
 
 	Function Save:Int(savegameURI:String, savegameName:String="savegame", setLastUsedName:Int = True)
+		'classic mode: closing time state is not saveable
+		If Not TClassicWorkday.GetInstance().IsSavingAllowed()
+			TLogger.Log("Savegame.Save()", "Saving not allowed during classic closing time.", LOG_SAVELOAD | LOG_WARNING)
+			Return False
+		EndIf
+
 		'Local fileURI:String = GetSavegameURI(saveName)
 		If _SaveURI(savegameURI)
 			If setLastUsedName
@@ -4846,6 +4890,7 @@ Type GameEvents
 		_eventListeners :+ [ EventManager.registerListenerFunction(GameEventKeys.Game_OnDay, OnDay) ]
 		_eventListeners :+ [ EventManager.registerListenerFunction(GameEventKeys.Game_OnHour, OnHour) ]
 		_eventListeners :+ [ EventManager.registerListenerFunction(GameEventKeys.Game_OnMinute, OnMinute) ]
+		_eventListeners :+ [ EventManager.registerListenerFunction(GameEventKeys.Game_OnWorkdayEnds, OnWorkdayEnds) ]
 
 		'=== REGISTER PLAYER EVENTS ===
 		'events get ignored by non-gameleaders
@@ -6786,6 +6831,14 @@ endrem
 	End Function
 
 
+	'classic mode: closing time
+	Function OnWorkdayEnds:Int(triggerEvent:TEventBase)
+		'end dev fast forward so the workday stores the normal speed
+		TApp.DEV_FastForward_TargetReached = True
+		TApp.__SwitchFastForward(False)
+	End Function
+
+
 	Function OnMinute:Int(triggerEvent:TEventBase)
 		Local now:Long = triggerEvent.GetData().GetLong("time",-1)
 		Local minute:Int = GetWorldTime().GetDayMinute(now)
@@ -7104,7 +7157,8 @@ endrem
 		'fail of mission possible although the award is won/wrong award count
 		If minute = 59 Then GetAwardCollection().UpdateAwards()
 
-		If TSaveGame.autoSaveNow and Not GetPlayer().GetFigure().IsInRoom()
+		'(classic mode: a pending autosave is done when the next workday begins)
+		If TSaveGame.autoSaveNow and Not GetPlayer().GetFigure().IsInRoom() and TClassicWorkday.GetInstance().IsSavingAllowed()
 			Local gameName:String = GameConfig.savegame_lastUsedName
 			Local autoSaveName:String = "autosave"
 			If gameName and gameName <> "quicksave" and not gameName.endsWith("autosave")

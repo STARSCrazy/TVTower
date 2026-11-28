@@ -534,3 +534,229 @@ Type ClassicModeOfferTest Extends TTest
 		assertTrue(CrScript(6, 10).IsBroadcastableInWindow(), "script slot")
 	End Method
 End Type
+
+
+Type ClassicWorkdayTest Extends TTest
+	Global fakeRealTime:Long
+	Global workdayEndsCount:Int
+	Global workdayBeginsCount:Int
+
+	Field workday:TClassicWorkday
+	Field oldTimeGone:Long
+	Field oldTimeFactor:Float
+	Field listeners:TEventListenerBase[]
+
+	Method InitTest() { before }
+		GameRules.Reset()
+		TTestKit.SetGame()
+		oldTimeGone = GetWorldTime().GetTimeGone()
+		oldTimeFactor = GetWorldTime().GetRawTimeFactor()
+
+		workday = TClassicWorkday.GetInstance()
+		workday.Reset()
+		fakeRealTime = 100000
+		workday.realTimeSource = GetFakeRealTime
+
+		workdayEndsCount = 0
+		workdayBeginsCount = 0
+		listeners = [ EventManager.RegisterListenerFunction(GameEventKeys.Game_OnWorkdayEnds, OnWorkdayEnds), ..
+		              EventManager.RegisterListenerFunction(GameEventKeys.Game_OnWorkdayBegins, OnWorkdayBegins) ]
+	End Method
+
+	Method ExitTest() { after }
+		EventManager.UnregisterListenersArray(listeners)
+		workday.Reset()
+		workday.realTimeSource = TClassicWorkday.DefaultRealTime
+		GetWorldTime().SetTimeGone(oldTimeGone)
+		GetWorldTime().SetTimeFactor(oldTimeFactor)
+		GameRules.Reset()
+		TTestKit.RemoveGame()
+	End Method
+
+	Function GetFakeRealTime:Long()
+		Return fakeRealTime
+	End Function
+
+	Function OnWorkdayEnds:Int(triggerEvent:TEventBase)
+		workdayEndsCount :+ 1
+	End Function
+
+	Function OnWorkdayBegins:Int(triggerEvent:TEventBase)
+		workdayBeginsCount :+ 1
+	End Function
+
+	Method SetClassic()
+		GameRules.broadcastMode = TGameRules.BROADCASTMODE_CLASSIC
+	End Method
+
+	Method SetTime(day:Int, hour:Int, minute:Int)
+		GetWorldTime().SetTimeGone(GetWorldTime().GetTimeGoneForGameTime(0, day, hour, minute))
+	End Method
+
+	Method GoToLeaving()
+		SetTime(5, 23, 30)
+		workday.Update()
+		SetTime(6, 1, 0)
+		workday.Update()
+	End Method
+
+	Method GoToNight()
+		GoToLeaving()
+		workday.OnAllFiguresLeft()
+		SetTime(6, 8, 0)
+		workday.Update()
+	End Method
+
+	Method GoToArriving()
+		GoToNight()
+		SetTime(6, 17, 0)
+		workday.Update()
+	End Method
+
+	Method TestEntersLeavingAt0100() { test }
+		SetClassic()
+		SetTime(5, 18, 0)
+		workday.Update()
+		assertEqualsI(TClassicWorkday.STATE_WORKING, workday.GetState(), "18:00")
+		SetTime(6, 0, 59)
+		workday.Update()
+		assertEqualsI(TClassicWorkday.STATE_WORKING, workday.GetState(), "00:59")
+		assertFalse(workday.IsTransitionDue(), "no transition at 00:59")
+
+		SetTime(6, 1, 0)
+		assertTrue(workday.IsTransitionDue(), "transition due at 01:00")
+		workday.Update()
+		assertEqualsI(TClassicWorkday.STATE_LEAVING, workday.GetState(), "01:00")
+		assertTrue(workday.IsClockHeld(), "clock held while leaving")
+		assertTrue(workday.IsInputLocked(), "input locked while leaving")
+		assertEqualsF(0.0, GetWorldTime().GetTimeFactor(), 0.0001, "world time stopped")
+		assertEqualsI(1, workdayEndsCount, "workday ends event")
+		assertEqualsI(0, workdayBeginsCount, "no workday begins event")
+	End Method
+
+	Method TestNightAfterAllLeft() { test }
+		SetClassic()
+		GoToLeaving()
+		workday.OnAllFiguresLeft()
+		assertEqualsI(TClassicWorkday.STATE_NIGHT, workday.GetState())
+		assertFalse(workday.IsClockHeld(), "clock runs at night")
+		assertTrue(workday.IsInputLocked(), "input locked at night")
+		assertEqualsF(TClassicWorkday.NIGHT_TIME_FACTOR, GetWorldTime().GetRawTimeFactor(), 0.0001, "night fast forward")
+
+		'callback outside of LEAVING is ignored
+		workday.OnAllFiguresLeft()
+		assertEqualsI(TClassicWorkday.STATE_NIGHT, workday.GetState())
+	End Method
+
+	Method TestArrivingAt1700() { test }
+		SetClassic()
+		GoToNight()
+		SetTime(6, 16, 59)
+		assertFalse(workday.IsTransitionDue(), "no transition at 16:59")
+		workday.Update()
+		assertEqualsI(TClassicWorkday.STATE_NIGHT, workday.GetState(), "16:59")
+
+		SetTime(6, 17, 0)
+		assertTrue(workday.IsTransitionDue(), "transition due at 17:00")
+		workday.Update()
+		assertEqualsI(TClassicWorkday.STATE_ARRIVING, workday.GetState(), "17:00")
+		assertTrue(workday.IsClockHeld(), "clock held while arriving")
+		assertFalse(workday.IsInputLocked(), "input free while arriving")
+		assertEqualsF(0.0, GetWorldTime().GetTimeFactor(), 0.0001, "world time stopped")
+	End Method
+
+	Method TestWorkingAfterArrival() { test }
+		SetClassic()
+		GoToArriving()
+		workday.OnArrivalComplete()
+		assertEqualsI(TClassicWorkday.STATE_WORKING, workday.GetState())
+		assertFalse(workday.IsClockHeld())
+		assertFalse(workday.IsInputLocked())
+		assertEqualsI(1, workdayBeginsCount, "workday begins event")
+
+		'stays working through the evening
+		SetTime(6, 23, 0)
+		workday.Update()
+		assertEqualsI(TClassicWorkday.STATE_WORKING, workday.GetState())
+	End Method
+
+	Method TestSavingBlockedAtNight() { test }
+		SetClassic()
+		assertTrue(workday.IsSavingAllowed(), "working")
+		GoToLeaving()
+		assertFalse(workday.IsSavingAllowed(), "leaving")
+		workday.OnAllFiguresLeft()
+		assertFalse(workday.IsSavingAllowed(), "night")
+		SetTime(6, 17, 0)
+		workday.Update()
+		assertFalse(workday.IsSavingAllowed(), "arriving")
+		workday.OnArrivalComplete()
+		assertTrue(workday.IsSavingAllowed(), "working again")
+	End Method
+
+	Method TestSpeedRestoredAfterNight() { test }
+		SetClassic()
+		GetGame().SetGameSpeedPreset(2)
+		Local preset2:Float = GameRules.worldTimeSpeedPresets[2]
+		assertEqualsF(preset2, GetWorldTime().GetRawTimeFactor(), 0.0001, "preset 2 set")
+
+		GoToNight()
+		'player tries to slow down at night: ignored
+		GetGame().SetGameSpeedPreset(0)
+		workday.Update()
+		assertEqualsF(TClassicWorkday.NIGHT_TIME_FACTOR, GetWorldTime().GetRawTimeFactor(), 0.0001, "night speed kept")
+
+		SetTime(6, 17, 0)
+		workday.Update()
+		GetGame().SetGameSpeedPreset(1)
+		assertEqualsF(0.0, GetWorldTime().GetTimeFactor(), 0.0001, "arriving: clock held")
+
+		workday.OnArrivalComplete()
+		assertEqualsF(preset2, GetWorldTime().GetRawTimeFactor(), 0.0001, "preset 2 restored")
+	End Method
+
+	Method TestLeavingAndArrivingTimeouts() { test }
+		SetClassic()
+		GoToLeaving()
+		fakeRealTime :+ TClassicWorkday.LEAVING_TIMEOUT - 1
+		workday.Update()
+		assertEqualsI(TClassicWorkday.STATE_LEAVING, workday.GetState(), "before leaving timeout")
+		fakeRealTime :+ 1
+		workday.Update()
+		assertEqualsI(TClassicWorkday.STATE_NIGHT, workday.GetState(), "leaving timeout")
+
+		SetTime(6, 17, 0)
+		workday.Update()
+		assertEqualsI(TClassicWorkday.STATE_ARRIVING, workday.GetState())
+		fakeRealTime :+ TClassicWorkday.ARRIVING_TIMEOUT - 1
+		workday.Update()
+		assertEqualsI(TClassicWorkday.STATE_ARRIVING, workday.GetState(), "before arriving timeout")
+		fakeRealTime :+ 1
+		workday.Update()
+		assertEqualsI(TClassicWorkday.STATE_WORKING, workday.GetState(), "arriving timeout")
+		assertEqualsI(1, workdayBeginsCount, "workday begins event")
+	End Method
+
+	Method TestResetReturnsToWorking() { test }
+		SetClassic()
+		GetGame().SetGameSpeedPreset(2)
+		GoToNight()
+		workday.Reset()
+		assertEqualsI(TClassicWorkday.STATE_WORKING, workday.GetState())
+		assertTrue(workday.IsSavingAllowed())
+		assertEqualsF(GameRules.worldTimeSpeedPresets[2], GetWorldTime().GetRawTimeFactor(), 0.0001, "speed restored")
+	End Method
+
+	Method Test24hNeverLeavesWorking() { test }
+		GetGame().SetGameSpeedPreset(1)
+		For Local hour:Int = 0 To 23
+			SetTime(6, hour, 0)
+			assertFalse(workday.IsTransitionDue(), "no transition at " + hour)
+			workday.Update()
+			assertEqualsI(TClassicWorkday.STATE_WORKING, workday.GetState(), "hour " + hour)
+		Next
+		assertEqualsI(0, workdayEndsCount, "no workday ends event")
+		assertTrue(workday.IsSavingAllowed())
+		assertEqualsF(GameRules.worldTimeSpeedPresets[1], GetWorldTime().GetRawTimeFactor(), 0.0001, "speed untouched")
+	End Method
+End Type

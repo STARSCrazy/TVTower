@@ -65,6 +65,9 @@ Type TGameEventKeys
 	Field Game_OnBegin:TEventKey = GetEventKey("Game.onBegin", True)
 	Field Game_OnPause:TEventKey = GetEventKey("Game.onPause", True)
 	Field Game_OnResume:TEventKey = GetEventKey("Game.onResume", True)
+	'classic broadcast mode: closing time at broadcast end / begin of the next workday
+	Field Game_OnWorkdayEnds:TEventKey = GetEventKey("Game.onWorkdayEnds", True)
+	Field Game_OnWorkdayBegins:TEventKey = GetEventKey("Game.onWorkdayBegins", True)
 	Field Game_SetPlayerBankruptLevel:TEventKey = GetEventKey("Game.SetPlayerBankruptLevel", True)
 	Field Game_SetPlayerBankruptBegin:TEventKey = GetEventKey("Game.SetPlayerBankruptBegin", True)
 	Field Game_SetPlayerBankruptFinish:TEventKey = GetEventKey("Game.SetPlayerBankruptFinish", True)

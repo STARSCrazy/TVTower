@@ -27,6 +27,7 @@ EXIT_GAME                                  = Wyjście z gry
 EXIT_TO_MAINMENU                           = Wyjście do głównego menu
 
 24_HOURS_GAMEDAY                                              = 24 godzinny dzień gry
+WORKDAY_CLOSED                                                = Off air - closing time
 ALLOW_TRAILERS_AND_INFOMERCIALS                               = Zezwalaj na zwiastuny/info-reklamy
 ALLOW_MOVIES_WITH_YEAR_OF_PRODUCTION_GT_GAMEYEAR              = Zezwalaj na filmy z rokiem produkcji > rok gry
 START_GAME_WITH_CREDIT                                        = Zacznij z kredytem
