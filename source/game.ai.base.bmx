@@ -88,6 +88,8 @@ endrem
 		Local luaState:Byte Ptr
 		If _luaEngine Then luaState = _luaEngine._luaState
 		TVTCrash_AIEnter(playerID, event.id, luaState)
+		'clear the busy flag of the hang watchdog also when the event throws
+		Try
 
 		Select event.id
 			case TAIEvent.OnMinute
@@ -166,12 +168,15 @@ endrem
 				print "Unhandled AIEvent: " + event.id
 		End Select
 
+		Finally
+			TVTCrash_AILeave(playerID)
+		End Try
+
 		lastEventID = currentEventID
 		lastEventTime = Millisecs() - currentEventStart
 		eventTimeTotal :+ lastEventTime
 		eventsHandled :+ 1
 		currentEventID = 0 'indicator that we are done
-		TVTCrash_AILeave(playerID)
 	End Method
 
 

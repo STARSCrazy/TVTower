@@ -176,4 +176,42 @@ Referenz-KI (Spieler 4) während `OnTick`:
   `TVTower.exe+0x7D1DC8`). Ursache offen; passt zu den ~3 Abstürzen in ~190
   Läufen aus der Task-3-Bench.
 
+## 2026-11-28 – Task 4b: Funktionsnamen in Absturzberichten
+
+Bench-Build jetzt `bmk makeapp -r -gdb … -o TVTower.gdb.exe`; `post.bmk` macht
+daraus `TVTower.bench.exe` + `TVTower.gdb.exe.debug`. Die Berichte listen
+Absturzstelle und Rücksprung-Kandidaten vom Stack, `tools/aibench/symbolize.py`
+löst sie mit `addr2line` auf.
+
+Nachweis (erzwungener Absturz `debugCrash`, Schreibzugriff auf Adresse 0 in
+BlitzMax-Code):
+
+```
+exception 0xC0000005 at 007772de (TVTower.bench.exe+0x372DE)
+  at   +0x372DE  __m_main_TAIBench_DebugCrashHere at …/game.debug.aibench.bmx:487
+  from +0x371A6  __m_main_TAIBench_DebugFailures_i at …/game.debug.aibench.bmx:472
+  from +0x3710F  __m_main_TAIBench_OnHour_TTEventBase at …/game.debug.aibench.bmx:463
+  …  TEventManager_TriggerEvent … TGame_Update … TApp_Update … StartTVTower … _bb_main
+```
+
+Zeile 487 ist genau `target[0] = run`. Beim Lua-Hänger zeigt der Bericht den
+KI-Thread bis `TAiBase_HandleAIEvent` (game.ai.base.bmx:96) →
+`TLuaEngine_CallLuaFunction` → Lua-Interpreter (Lua-Modul ohne Symbole, `??`).
+Unter den `from`-Zeilen stehen einzelne alte Stack-Werte (z. B. `MilliSecsLong`);
+die echte Aufrufkette ist trotzdem lesbar.
+
+Der frühere echte Absturz `TVTower.exe+0x7D1DC8` lässt sich nicht mehr auflösen:
+die Exe von damals (gestrippter Release-Build) ist überschrieben.
+
+Tempo (Zeitfaktor 24000, 3 Tage, abwechselnd je 2 Läufe, ohne Tag 1):
+
+| Build | s je Spieltag |
+|---|---|
+| Release (`TVTower.exe`) | 3,6 3,6 3,6 3,6 4,0 3,5 4,8 3,4 → Mittel 3,8 |
+| Bench (`TVTower.bench.exe`) | 3,7 3,6 4,3 4,0 3,7 4,3 4,1 4,2 → Mittel 4,0 |
+
+Bei 48000 (CPU-gebunden): Release 3,4–3,6, Bench 3,6–4,3. Der Bench-Build ist
+damit höchstens ~5–15 % langsamer; die Streuung durch Last auf dem PC
+(±0,4 s) ist ähnlich groß. Eine 8 × 14-Serie dauert dadurch etwa 10 s länger.
+
 <!-- RESULTS -->

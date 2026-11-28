@@ -57,7 +57,10 @@ param(
 	# kill a game that takes longer than this
 	[int]$TimeoutMinutes = 120,
 	[string]$GameDir = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path,
-	[string]$Exe = "TVTower.exe"
+	# default: the benchmark build with symbols (bmk makeapp -r -gdb ... -o TVTower.gdb.exe,
+	# post.bmk derives TVTower.bench.exe + TVTower.gdb.exe.debug from it),
+	# else the normal release build
+	[string]$Exe = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -102,6 +105,7 @@ function Add-RunCsv([string]$runCsv, [string]$seriesCsv) {
 	}
 }
 
+if (-not $Exe) { $Exe = $(if (Test-Path (Join-Path $GameDir "TVTower.bench.exe")) { "TVTower.bench.exe" } else { "TVTower.exe" }) }
 $configPath = (Resolve-Path $Config).Path
 $exePath = Join-Path $GameDir $Exe
 if (-not (Test-Path $exePath)) { throw "Game not found: $exePath" }
@@ -116,7 +120,19 @@ if ($SaveAtDays) { Set-BenchValue $base "saveAtDays" $SaveAtDays }
 $seriesCsv = Get-BenchValue $base "outCsv" ""
 if (-not $seriesCsv) { throw "The bench xml needs outCsv." }
 if (-not $OutDir) { $OutDir = Split-Path -Parent $seriesCsv }
-foreach ($sub in "configs", "logs", "csv", "instances", "dumps") { New-Item -ItemType Directory -Force (Join-Path $OutDir $sub) | Out-Null }
+foreach ($sub in "configs", "logs", "csv", "instances", "dumps", "exe") { New-Item -ItemType Directory -Force (Join-Path $OutDir $sub) | Out-Null }
+# keep the exe of this series (named by its link stamp) so the addresses in
+# crash/hang reports stay resolvable (tools/aibench/symbolize.py)
+$peBytes = [IO.File]::ReadAllBytes($exePath)
+$linkStamp = [BitConverter]::ToUInt32($peBytes, [BitConverter]::ToInt32($peBytes, 0x3C) + 8)
+# (with the debug info of a -gdb build under the name its debug link uses)
+$keptDir = Join-Path $OutDir ("exe\{0:x8}" -f $linkStamp)
+if (-not (Test-Path (Join-Path $keptDir $Exe))) {
+	New-Item -ItemType Directory -Force $keptDir | Out-Null
+	Copy-Item $exePath $keptDir
+	$debugFile = $(if ($exePath -match '\.bench\.exe$') { $exePath -replace '\.bench\.exe$', '.gdb.exe.debug' } else { "$exePath.debug" })
+	if (Test-Path $debugFile) { Copy-Item $debugFile $keptDir }
+}
 $runsCsv = Join-Path $OutDir "runs.csv"
 $runsHeader = "run,rotate,seed,exitCode,seconds,errorLines,timedOut,lastDay,valid,reason,config"
 if ((Test-Path $runsCsv) -and ((Get-Content $runsCsv -TotalCount 1) -ne $runsHeader)) {

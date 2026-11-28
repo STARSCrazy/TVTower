@@ -28,3 +28,6 @@ screenshot*.jpg
 *.ffs_db
 .project
 TVTower.desktop
+
+# debug info of the AI benchmark build (post.bmk, -gdb)
+*.exe.debug

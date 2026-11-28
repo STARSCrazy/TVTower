@@ -206,9 +206,21 @@ Werte beim Laden aus ihrer eigenen XML neu.
   Im normalen Spiel aus, weil lange Ladezeiten ihn auslösen würden. Von Hand
   einschalten: Umgebungsvariable `TVT_HANG_WATCHDOG=<Sekunden>` vor dem Start
   setzen (großzügig wählen, z. B. 300).
-- Auswerten: Die `.txt` reicht meist. Der Release-Build ist ohne Symbole
-  gelinkt; ein Dump zeigt daher nur Modul + Offset (`TVTower.exe+0x6C030`),
-  keine BlitzMax-Funktionsnamen.
+- Inhalt der `.txt` zum Stack: Absturzstelle (`ip`) und Rücksprung-Kandidaten
+  (`ret?`, Werte auf dem Stack, die in den Code der Exe zeigen) als
+  `TVTower.exe+0x…`, beim Hänger für Hauptthread und hängende KI-Threads.
+  Dazu der Link-Zeitstempel der Exe.
+- Auflösen in BlitzMax-Funktion und Quellzeile:
+  `python tools/aibench/symbolize.py <serie>/dumps/runNNN-crash-….txt`
+  Das braucht den Bench-Build mit Symbolen (siehe Build); `run_series.ps1`
+  legt ihn je Serie unter `exe/<linkstamp>/` ab, das Skript sucht ihn dort
+  und prüft den Zeitstempel. `ret?`-Werte, vor denen kein Call-Befehl steht,
+  lässt es weg (`--all` zeigt sie); übrig bleiben die plausiblen Aufrufer,
+  darunter noch einzelne alte Stack-Werte.
+- Ein normaler Release-Build ist ohne Symbole gelinkt (`post.bmk` strippt);
+  seine Adressen lassen sich nicht auflösen.
+- Debug-Build (ohne `-r`): Abstürze fängt dort zuerst der BlitzMax-Debugger
+  ab und zeigt seinen eigenen Dialog – dann entsteht kein Absturzbericht.
 
 ## Tempo
 
@@ -217,7 +229,22 @@ Siehe Messprotokoll `docs/superpowers/plans/2026-11-28-strong-ai-log.md`
 
 ## Build
 
-Gebenchmarkt wird mit dem Release-Build (`bmk makeapp -r -t gui -a TVTower.bmx`,
-`-r` = release, 32 bit, `TVTower.exe`). Ein Debug-Build (ohne `-r`) prüft
-zusätzlich jeden Array- und Objektzugriff und ist damit langsamer; für Serien
-immer den Release-Build nehmen.
+Gebenchmarkt wird mit dem Release-Build mit Symbolen:
+
+```bash
+bmk makeapp -r -gdb -t gui -a -o TVTower.gdb.exe TVTower.bmx
+```
+
+`-r` = release (32 bit), `-gdb` = Zeilenzuordnung zu den `.bmx`-Dateien und
+DWARF-Symbole. `post.bmk` strippt diesen Build nicht und erzeugt daraus
+`TVTower.bench.exe` (~21 MB, ohne Symbole, mit Debug-Link) und
+`TVTower.gdb.exe.debug` (die Symbole, ~80 MB). `run_series.ps1` nimmt
+`TVTower.bench.exe`, wenn vorhanden, sonst `TVTower.exe` (`-Exe` wählt
+ausdrücklich), und legt Exe + Symbole je Serie unter `exe/<linkstamp>/` ab.
+Tempo bei Zeitfaktor 24000: abwechselnd gemessen ~4,0 s je Spieltag gegen ~3,8 s
+beim normalen Release-Build (Streuung ±0,4 s) – siehe Messprotokoll. Beide
+Builds teilen sich die Objektdateien; nach einem Wechsel baut `-a` alles neu
+(~3 min).
+
+Ein Debug-Build (ohne `-r`) prüft zusätzlich jeden Array- und Objektzugriff und
+ist damit langsamer; für Serien nie den Debug-Build nehmen.

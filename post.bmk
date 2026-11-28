@@ -13,7 +13,8 @@
 
 
 	# WINDOWS/LINUX/MAC: strip binary when doing a releasebuild
-	if bmk.IsDebugBuild() == 0 then
+	# (not with -gdb: the AI benchmark build keeps its symbols for crash reports)
+	if bmk.IsDebugBuild() == 0 and bmk.IsGdbDebugBuild() == 0 then
 		if bmk.Platform() == "linux" then
 			bmk.Sys( "strip --strip-all " .. %exepath% .. "/" .. %outfile% )
 		elseif bmk.Platform() == "macos" then
@@ -29,6 +30,22 @@
 #			end
 			bmk.Sys( bmk.MinGWBinPath() .. "\\strip.exe --strip-all " .. %exepath% .. "\\" .. outFile )
 		end
+	end
+@end
+
+@define doSplitDebugInfo
+	# WINDOWS -gdb release build (AI benchmark): the DWARF debug info goes into
+	# <exe>.debug, and <name>.bench.exe is the exe without it plus a debug link
+	# to that file (addr2line finds it), so the exe the benchmark copies around
+	# stays small. The built exe itself stays untouched: bmk may run this
+	# script twice, every step must give the same result again.
+	if bmk.Platform() == "win32" and bmk.IsDebugBuild() == 0 and bmk.IsGdbDebugBuild() == 1 then
+		local exe = %exepath% .. "\\" .. %outfile% .. ".exe"
+		local bench = %exepath% .. "\\" .. string.gsub(%outfile%, "%.gdb$", "") .. ".bench.exe"
+		local bin = bmk.MinGWBinPath()
+		bmk.Sys( bin .. "\\objcopy.exe --only-keep-debug " .. bmk.Quote(exe) .. " " .. bmk.Quote(exe .. ".debug") )
+		bmk.Sys( bin .. "\\strip.exe --strip-debug -o " .. bmk.Quote(bench) .. " " .. bmk.Quote(exe) )
+		bmk.Sys( bin .. "\\objcopy.exe --add-gnu-debuglink=" .. bmk.Quote(exe .. ".debug") .. " " .. bmk.Quote(bench) )
 	end
 @end
 
@@ -48,7 +65,7 @@
 		#copying with "sys" does not copy file attributes (like x-bit) 
 		#sys.CopyFile(inFile, outFile)
 		bmk.Sys("cp " .. bmk.Quote(inFile) .. " " .. bmk.Quote(outFile))
-	elseif bmk.Platform() == "win32" and bmk.IsDebugBuild() == 0 then
+	elseif bmk.Platform() == "win32" and bmk.IsDebugBuild() == 0 and bmk.IsGdbDebugBuild() == 0 then
 		inFile = inFile .. ".exe"
 
 		if bmk.CPU() == "x86" then
@@ -65,5 +82,7 @@
 
 # run the post install
 doPostInstall
+# split the debug info of benchmark builds
+doSplitDebugInfo
 # copy files accordingly
 doCopyBinaries

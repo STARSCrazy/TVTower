@@ -11,8 +11,18 @@
  * one event. A stall longer than the limit writes hang-<stamp>.dmp/.txt
  * and ends the process with TVT_HANG_EXIT_CODE.
  *
+ * Both reports list "TVTower.exe+0x..." addresses: the crash site and,
+ * per stalled/crashed thread, return address candidates found on its
+ * stack. tools/aibench/symbolize.py turns them into BlitzMax function and
+ * source line with addr2line against the matching exe built with -gdb
+ * (the report names the exe's link time stamp to check the match).
+ *
  * dbghelp.dll is loaded only when a report is written. No admin rights
  * needed; nothing changes while nothing crashes.
+ *
+ * Times are 32-bit GetTickCount() values (atomic reads on x86), compared as
+ * signed differences: wrap-safe, and a start written after "now" was read
+ * gives a negative age instead of a huge one.
  */
 #ifdef _WIN32
 
@@ -44,12 +54,14 @@ static LPTOP_LEVEL_EXCEPTION_FILTER tvt_previous_filter = NULL;
 /* per AI: busy flag, event id, start tick, Lua state, thread */
 static volatile LONG tvt_ai_busy[TVT_MAX_AI];
 static volatile LONG tvt_ai_event[TVT_MAX_AI];
-static volatile ULONGLONG tvt_ai_start[TVT_MAX_AI];
+static volatile DWORD tvt_ai_start[TVT_MAX_AI];
 static lua_State* volatile tvt_ai_lua[TVT_MAX_AI];
 static volatile DWORD tvt_ai_thread[TVT_MAX_AI];
 static __thread int tvt_current_ai = 0;
 
-static volatile ULONGLONG tvt_main_beat = 0;
+static volatile DWORD tvt_main_beat = 0;
+static volatile LONG tvt_main_beat_set = 0;
+static DWORD tvt_main_thread = 0;
 static volatile LONG tvt_watchdog_seconds = 0;
 static volatile LONG tvt_debug_hang = 0;
 /* 1 = end the process right after the report, no Windows error dialog (bench) */
@@ -64,6 +76,89 @@ static void tvt_stamp(char* out, size_t size) {
 	GetLocalTime(&t);
 	_snprintf(out, size, "%04d%02d%02d-%02d%02d%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
 	out[size - 1] = 0;
+}
+
+
+/* milliseconds since a tick, negative if it lies in the future */
+static LONG tvt_age(DWORD now, DWORD then) {
+	return (LONG)(now - then);
+}
+
+
+/* link time stamp and preferred base of the exe (to match it for symbols) */
+static void tvt_write_exe_info(FILE* out) {
+	char path[MAX_PATH] = "?";
+	unsigned char* base = (unsigned char*)GetModuleHandleA(NULL);
+	GetModuleFileNameA(NULL, path, MAX_PATH);
+	IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
+	fprintf(out, "exe: %s, loaded at %p, preferred base 0x%lX, link stamp 0x%08lX\n", path, base,
+		(unsigned long)nt->OptionalHeader.ImageBase, (unsigned long)nt->FileHeader.TimeDateStamp);
+}
+
+
+/* code range of the exe (executable sections) */
+static void tvt_exe_code(unsigned char** start, unsigned char** end) {
+	unsigned char* base = (unsigned char*)GetModuleHandleA(NULL);
+	IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
+	IMAGE_SECTION_HEADER* section = IMAGE_FIRST_SECTION(nt);
+	int i;
+	*start = *end = NULL;
+	for (i = 0; i < nt->FileHeader.NumberOfSections; i++, section++) {
+		if (section->Characteristics & IMAGE_SCN_MEM_EXECUTE) {
+			unsigned char* a = base + section->VirtualAddress;
+			unsigned char* b = a + section->Misc.VirtualSize;
+			if (!*start || a < *start) *start = a;
+			if (b > *end) *end = b;
+		}
+	}
+}
+
+
+/* instruction pointer plus values on the stack that point into the exe's
+   code (return address candidates, innermost first; may contain stale
+   values - symbolize.py marks the plausible call sites) */
+static void tvt_write_stack(FILE* out, const char* title, CONTEXT* context) {
+	unsigned char *codeStart, *codeEnd;
+	tvt_exe_code(&codeStart, &codeEnd);
+	unsigned char* base = (unsigned char*)GetModuleHandleA(NULL);
+#if defined(_M_X64) || defined(__x86_64__)
+	DWORD_PTR ip = context->Rip, sp = context->Rsp;
+#else
+	DWORD_PTR ip = context->Eip, sp = context->Esp;
+#endif
+	fprintf(out, "\nstack %s:\n", title);
+	if ((unsigned char*)ip >= codeStart && (unsigned char*)ip < codeEnd)
+		fprintf(out, "  ip   TVTower.exe+0x%lX\n", (unsigned long)((unsigned char*)ip - base));
+	else
+		fprintf(out, "  ip   %p (outside TVTower.exe)\n", (void*)ip);
+
+	MEMORY_BASIC_INFORMATION info;
+	if (!sp || !VirtualQuery((void*)sp, &info, sizeof(info))) return;
+	DWORD_PTR* p = (DWORD_PTR*)sp;
+	DWORD_PTR* end = (DWORD_PTR*)((unsigned char*)info.BaseAddress + info.RegionSize);
+	int found = 0;
+	for (; p < end && found < 48; p++) {
+		unsigned char* value = (unsigned char*)*p;
+		if (value >= codeStart && value < codeEnd) {
+			fprintf(out, "  ret? TVTower.exe+0x%lX\n", (unsigned long)(value - base));
+			found++;
+		}
+	}
+}
+
+
+/* stack of another thread (watchdog): suspend it and read its context */
+static void tvt_write_thread_stack(FILE* out, const char* title, DWORD threadID) {
+	HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, threadID);
+	if (!thread) return;
+	if (SuspendThread(thread) != (DWORD)-1) {
+		CONTEXT context;
+		memset(&context, 0, sizeof(context));
+		context.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+		if (GetThreadContext(thread, &context)) tvt_write_stack(out, title, &context);
+		ResumeThread(thread);
+	}
+	CloseHandle(thread);
 }
 
 
@@ -124,12 +219,12 @@ static void tvt_write_log_tail(FILE* out, int maxLines) {
 }
 
 
-static void tvt_write_ai_states(FILE* out, ULONGLONG now) {
+static void tvt_write_ai_states(FILE* out, DWORD now) {
 	int i;
 	for (i = 0; i < TVT_MAX_AI; i++) {
 		if (tvt_ai_busy[i]) {
-			fprintf(out, "AI player %d: in event %ld for %llu ms (thread %lu)%s%s\n", i + 1, tvt_ai_event[i],
-				now - tvt_ai_start[i], (unsigned long)tvt_ai_thread[i],
+			fprintf(out, "AI player %d: in event %ld for %ld ms (thread %lu)%s%s\n", i + 1, tvt_ai_event[i],
+				tvt_age(now, tvt_ai_start[i]), (unsigned long)tvt_ai_thread[i],
 				tvt_lua_where[i][0] ? ", Lua at " : "", tvt_lua_where[i]);
 		} else {
 			fprintf(out, "AI player %d: idle\n", i + 1);
@@ -170,8 +265,10 @@ static LONG WINAPI tvt_crash_filter(EXCEPTION_POINTERS* info) {
 		fprintf(out, "game: %s\n", tvt_context);
 		if (tvt_current_ai) fprintf(out, "crashing thread runs Lua of AI player %d\n", tvt_current_ai);
 		else fprintf(out, "crashing thread is not inside an AI event\n");
-		tvt_write_ai_states(out, GetTickCount64());
+		tvt_write_ai_states(out, GetTickCount());
+		tvt_write_exe_info(out);
 		fprintf(out, "dump: crash-%s.dmp\n", stamp);
+		tvt_write_stack(out, "of the crashing thread", info->ContextRecord);
 		tvt_write_log_tail(out, 50);
 		fclose(out);
 	}
@@ -199,7 +296,7 @@ static void tvt_lua_hook(lua_State* L, lua_Debug* ar) {
 
 static void tvt_report_hang(const char* what, int ai) {
 	if (InterlockedExchange(&tvt_reporting, 1)) return;
-	ULONGLONG now = GetTickCount64();
+	DWORD now = GetTickCount();
 	int i;
 
 	/* ask hung Lua states where they are (only answers if Lua code runs) */
@@ -220,16 +317,25 @@ static void tvt_report_hang(const char* what, int ai) {
 	if (out) {
 		fprintf(out, "TVTower hang %s\n", stamp);
 		if (ai) fprintf(out, "stalled: AI player %d, one event longer than %ld s\n", ai, tvt_watchdog_seconds);
-		else fprintf(out, "stalled: %s, no heartbeat for %llu ms (limit %ld s)\n", what, now - tvt_main_beat, tvt_watchdog_seconds);
+		else fprintf(out, "stalled: %s, no heartbeat for %ld ms (limit %ld s)\n", what, tvt_age(now, tvt_main_beat), tvt_watchdog_seconds);
 		/* the main loop waits for busy AIs (DEV_SYNC_AI_ON_TIME) */
 		for (i = 0; i < TVT_MAX_AI; i++) {
-			if (!ai && tvt_ai_busy[i] && now - tvt_ai_start[i] > 5000)
-				fprintf(out, "probable cause: AI player %d busy in one event for %llu ms\n", i + 1, now - tvt_ai_start[i]);
+			if (!ai && tvt_ai_busy[i] && tvt_age(now, tvt_ai_start[i]) > 5000)
+				fprintf(out, "probable cause: AI player %d busy in one event for %ld ms\n", i + 1, tvt_age(now, tvt_ai_start[i]));
 		}
 		fprintf(out, "game: %s\n", tvt_context);
 		tvt_write_ai_states(out, now);
 		fprintf(out, "(\"Lua at\" is only known when the AI hangs inside Lua code)\n");
+		tvt_write_exe_info(out);
 		fprintf(out, "dump: hang-%s.dmp, exit code 0x%08X\n", stamp, TVT_HANG_EXIT_CODE);
+		if (tvt_main_thread) tvt_write_thread_stack(out, "of the main thread", tvt_main_thread);
+		for (i = 0; i < TVT_MAX_AI; i++) {
+			char title[64];
+			if (!tvt_ai_busy[i]) continue;
+			_snprintf(title, sizeof(title), "of AI player %d", i + 1);
+			title[sizeof(title) - 1] = 0;
+			tvt_write_thread_stack(out, title, tvt_ai_thread[i]);
+		}
 		tvt_write_log_tail(out, 50);
 		fclose(out);
 	}
@@ -240,14 +346,15 @@ static void tvt_report_hang(const char* what, int ai) {
 static DWORD WINAPI tvt_watchdog(LPVOID unused) {
 	for (;;) {
 		Sleep(1000);
-		ULONGLONG limit = (ULONGLONG)tvt_watchdog_seconds * 1000;
-		ULONGLONG now = GetTickCount64();
+		LONG limit = tvt_watchdog_seconds * 1000;
+		DWORD now = GetTickCount();
 		int i;
-		if (limit == 0) continue;
+		if (limit <= 0) continue;
 		for (i = 0; i < TVT_MAX_AI; i++) {
-			if (tvt_ai_busy[i] && now - tvt_ai_start[i] > limit) tvt_report_hang("AI", i + 1);
+			/* busy is set after the start time (interlocked = barrier) */
+			if (tvt_ai_busy[i] && tvt_age(now, tvt_ai_start[i]) > limit) tvt_report_hang("AI", i + 1);
 		}
-		if (tvt_main_beat && now - tvt_main_beat > limit) tvt_report_hang("main loop", 0);
+		if (tvt_main_beat_set && tvt_age(now, tvt_main_beat) > limit) tvt_report_hang("main loop", 0);
 	}
 	return 0;
 }
@@ -261,6 +368,7 @@ void tvt_crash_install(BBString* dir) {
 	bbMemFree(text);
 	char* p;
 	for (p = tvt_dir; *p; p++) if (*p == '/') *p = '\\';
+	tvt_main_thread = GetCurrentThreadId();
 	tvt_previous_filter = SetUnhandledExceptionFilter(tvt_crash_filter);
 }
 
@@ -274,7 +382,7 @@ void tvt_crash_set_context(BBString* text) {
 
 
 void tvt_crash_main_beat(void) {
-	tvt_main_beat = GetTickCount64();
+	tvt_main_beat = GetTickCount();
 	if (tvt_debug_hang == 1) { for (;;) Sleep(100); }
 }
 
@@ -286,15 +394,15 @@ void tvt_crash_ai_enter(int playerID, int eventID, void* luaState) {
 	tvt_ai_event[i] = eventID;
 	tvt_ai_lua[i] = (lua_State*)luaState;
 	tvt_ai_thread[i] = GetCurrentThreadId();
-	tvt_ai_start[i] = GetTickCount64();
-	tvt_ai_busy[i] = 1;
+	tvt_ai_start[i] = GetTickCount();
+	InterlockedExchange(&tvt_ai_busy[i], 1);
 	if (tvt_debug_hang == 2 && InterlockedCompareExchange(&tvt_debug_hang, 0, 2) == 2) { for (;;) Sleep(100); }
 }
 
 
 void tvt_crash_ai_leave(int playerID) {
 	if (playerID < 1 || playerID > TVT_MAX_AI) return;
-	tvt_ai_busy[playerID - 1] = 0;
+	InterlockedExchange(&tvt_ai_busy[playerID - 1], 0);
 	tvt_current_ai = 0;
 }
 
@@ -302,7 +410,8 @@ void tvt_crash_ai_leave(int playerID) {
 void tvt_crash_start_watchdog(int seconds) {
 	static volatile LONG started = 0;
 	tvt_watchdog_seconds = seconds;
-	tvt_main_beat = GetTickCount64();
+	tvt_main_beat = GetTickCount();
+	InterlockedExchange(&tvt_main_beat_set, 1);
 	if (!InterlockedExchange(&started, 1)) CreateThread(NULL, 0, tvt_watchdog, NULL, 0, NULL);
 }
 
