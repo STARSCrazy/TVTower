@@ -292,3 +292,27 @@ normal gegen Referenz (16 × 14): −0,178 ± 0,414, Vermögen gleich (2,19 Mio.
 `planDays` hat noch keinen Verbraucher, vorgesehen ist `LicenceWorth` in Task 6.
 
 <!-- RESULTS -->
+
+### Task 6: Lizenzkauf nach Wert, Auktionen, Archiv
+
+Lizenzen werden nach Lebenswert bewertet: Ausstrahlungen über 21 Tage,
+Erstausstrahlung in der besten Slotklasse, Wiederholungen in billigeren Klassen,
+sobald die Aktualität sinkt (Engine-Regeln für Schnitt und Erholung). Nach
+`planDays` wird mit 0,95 je Tag abgezinst. Bewertet wird gegen das, was eigene
+Lizenzen in der Klasse ohnehin senden würden (Lückenanalyse über alle 24 Stunden,
+im klassischen Modus über jede Fensterstunde). Die zufällige Genre-Sperre ist
+entfallen. Auktionen: Gebote bis MaxBid, nach dem Überbieten wird nachgeboten.
+Das Archiv verkauft, wenn `SellWorth` < 0 ist.
+
+Die erste Fassung (Wiederverkauf 0,8) kaufte zu viel: 136 Lizenzen an Tag 27,
+weniger Reichweite, Primetime 5 Punkte schlechter. Gegen Task 5 an Tag 14
+−0,345 ± 0,244, signifikant; gegen Referenz signifikant schlechter. Korrektur:
+Wiederverkauf 0,5, Mindestwert 0,5 je Geld, Kauf nur bei Nutzung innerhalb von
+`planDays`. Damit gegen Task 5 (20 × 28): +0,120 ± 0,319 an Tag 14 und
++0,083 ± 0,398 an Tag 28, beides nicht signifikant. Vermögen 5,44 zu 4,32 Mio.
+an Tag 28, Primetime 0,242 zu 0,258.
+
+`aiTickMs` liegt +17 % (Tag 14) bzw. +47 % (Tag 28) über Task 5. Ursache ist vor
+allem die Programmplanung über mehr Lizenzen, Serienfolgen zählen mit. Die
+Abschlussserien für den Endstand (gegen Referenz, hard gegen normal, klassisch)
+wurden wegen Speichermangels abgebrochen und fehlen noch.
