@@ -703,6 +703,7 @@ Type ClassicWorkdayTest Extends TTest
 		GoToNight()
 		'player tries to slow down at night: ignored
 		GetGame().SetGameSpeedPreset(0)
+		assertEqualsF(TClassicWorkday.NIGHT_TIME_FACTOR, GetWorldTime().GetRawTimeFactor(), 0.0001, "speed change ignored")
 		workday.Update()
 		assertEqualsF(TClassicWorkday.NIGHT_TIME_FACTOR, GetWorldTime().GetRawTimeFactor(), 0.0001, "night speed kept")
 

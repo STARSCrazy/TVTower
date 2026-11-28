@@ -1000,13 +1000,20 @@ Type TApp
 		TError.UpdateErrors()
 
 		'no clicks into the game (rooms, building, interface) - system
-		'gui like the escape menu was updated already
+		'gui like the escape menu was updated already. Re-enable right
+		'after the screen update: disabled buttons drop incoming OS mouse
+		'events, which would make the escape menu unclickable.
 		If workdayInputLocked
 			MouseManager.Disable(1)
 			MouseManager.Disable(2)
 		EndIf
 
 		ScreenCollection.UpdateCurrent(GetDeltaTimer().GetDelta())
+
+		If workdayInputLocked
+			MouseManager.Enable(1)
+			MouseManager.Enable(2)
+		EndIf
 
 		Local openEscapeMenu:Int = openEscapeMenuViaInterface Or (Not GuiManager.GetKeyboardInputReceiver() And KeyManager.IsHit(KEY_ESCAPE))
 		'no escape menu in start screen or settingsscreen
