@@ -41,6 +41,34 @@ Type TLuaAITest Extends TTest
 	End Method
 
 
+	'fairness: no AI source may call an API that reveals hidden information
+	'of other players (the quality of their programmes). The scan lives
+	'here because the test Lua state has no "io" library. Lua resolves
+	'engine methods case-insensitively, so the scan ignores case.
+	Method TestNoHiddenApiCalls() { test }
+		Local forbidden:String[] = ["getBroadcastedProgrammeQuality", "GetCurrentProgrammeQuality"]
+		Local dirs:String[] = [AI_DIR, "res/ai/CommonAI"]
+		Local found:String[]
+		Local scanned:Int
+		For Local dir:String = EachIn dirs
+			For Local file:String = EachIn LoadDir(dir)
+				If Not file.ToLower().EndsWith(".lua") Then Continue
+				Local content:String = LoadText(dir + "/" + file).ToLower()
+				scanned :+ 1
+				For Local name:String = EachIn forbidden
+					If content.Find(name.ToLower()) >= 0
+						found :+ [dir + "/" + file + ": " + name]
+					EndIf
+				Next
+			Next
+		Next
+		assertTrue(scanned > 0, "no Lua AI sources found in " + AI_DIR)
+		If found.length > 0
+			fail("AI sources use hidden-information APIs:~n      " + "~n      ".Join(found))
+		EndIf
+	End Method
+
+
 	'test files sorted by name, so the run order is stable
 	Function FindTestFiles:String[]()
 		Local result:String[]

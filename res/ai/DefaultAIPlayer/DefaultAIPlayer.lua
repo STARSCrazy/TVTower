@@ -38,6 +38,7 @@ dofile(CURRENT_WORKING_DIR .. "/../CommonAI/AIEngine.lua")
 local scriptPath = CURRENT_WORKING_DIR .. "/"
 dofile(scriptPath .. "CommonObjects.lua")
 dofile(scriptPath .. "AIProfile.lua")
+dofile(scriptPath .. "AIEvaluate.lua")
 dofile(scriptPath .. "BudgetManager.lua")
 dofile(scriptPath .. "Strategy.lua")
 dofile(scriptPath .. "TaskMovieDistributor.lua")
@@ -228,6 +229,10 @@ function DefaultAIPlayer:resume()
 
 	self:initParameters()
 
+	-- savegames before the fair audience prediction: opponent qualities
+	-- are no longer collected
+	if self.Stats ~= nil then self.Stats.playerProgrammeQualities = nil end
+
 	self:CleanUp()
 
 	--TODO snippet can be removed after release
@@ -405,10 +410,8 @@ function DefaultAIPlayer:OnPlayerGoesBankrupt(playerID)
 		return
 	end
 
-	-- reset quality stats
-	for hour=1, 24 do
-		self.Stats.playerProgrammeQualities[playerID][hour] = StatisticEvaluator()
-	end
+	-- forget what we learnt about the old channel
+	self.Stats:GetOpponentMemory()[playerID] = nil
 end
 
 
@@ -609,13 +612,9 @@ _G["BusinessStats"] = class(SLFDataObject, function(c)
 	c.SeriesQualityAcceptable = nil;
 	c.PerformanceData = nil
 
-	c.playerProgrammeQualities = {}
-	for playerID=1, 4 do
-		c.playerProgrammeQualities[playerID] = {}
-		for hour=1, 24 do --need to be 1 based
-			c.playerProgrammeQualities[playerID][hour] = nil
-		end
-	end
+	-- opponent strength by playerID and hour (1 based), learnt from their
+	-- past audience (AIEvaluate.UpdateOpponentMemory)
+	c.opponentStrength = {}
 
 	c.lastStatsReadMinute = -1
 end)
@@ -639,13 +638,14 @@ function BusinessStats:Initialize()
 		self.PerformanceData = LicencePerformance()
 	end
 
-	self.playerProgrammeQualities = {}
-	for playerID=1, 4 do
-		self.playerProgrammeQualities[playerID] = {}
-		for hour=1, 24 do --need to be 1 based
-			self.playerProgrammeQualities[playerID][hour] = StatisticEvaluator()
-		end
-	end
+	self.opponentStrength = {}
+end
+
+
+-- opponent strength memory (created for old savegames without it)
+function BusinessStats:GetOpponentMemory()
+	if self.opponentStrength == nil then self.opponentStrength = {} end
+	return self.opponentStrength
 end
 
 function BusinessStats:OnDayBegins()
@@ -658,12 +658,6 @@ function BusinessStats:OnDayBegins()
 	self.SeriesPricePerBlockAcceptable:Adjust()
 	self.MovieQualityAcceptable:Adjust()
 	self.SeriesQualityAcceptable:Adjust()
-
-	for playerID=1, 4 do
-		for hour=1, 24 do --need to be 1 based
-			self.playerProgrammeQualities[playerID][hour]:Adjust()
-		end
-	end
 end
 
 function BusinessStats:ReadStats()
@@ -701,15 +695,15 @@ function BusinessStats:ReadStats()
 			--debugMsg("BusinessStats: Audience (current="..self.Audience.CurrentValue.."  avg=" .. self.Audience.AverageValue .. "  min/max=" .. self.Audience.MinValue .. " - " .. self.Audience.MaxValue .. ")")
 
 
-			-- add current broadcast qualities to statistics
+			-- how well did we predict this hour?
 			local task = player.TaskList[_G["TASK_SCHEDULE"]]
-			if task ~= nil then
-				for playerID=1, 4 do
-					local quality = TVT.GetCurrentProgrammeQuality(playerID)
-					-- attention: hour+1 as tables are 1 based
-					self.playerProgrammeQualities[playerID][hour + 1]:AddValue(quality)
-				end
+			if task ~= nil and task.TrackPredictionAccuracy ~= nil then
+				task:TrackPredictionAccuracy(TVT.GetDay(), hour, currentAudience)
 			end
+
+			-- learn the opponents' strength from the audience of the
+			-- hour that just ended (like the statistics screen shows it)
+			self:LearnOpponentStrength(TVT.GetDay(), hour - 1)
 		end
 
 		self.lastStatsReadMinute = minute
@@ -746,17 +740,24 @@ function BusinessStats:AddMovie(licence)
 end
 
 
-function BusinessStats:GetAverageQualityByHour(playerID, hour)
-	local dayStats = self.playerProgrammeQualities[playerID]
-	if dayStats then
-		-- default is "-1", so check that too
-		if dayStats[hour + 1] ~= nil and dayStats[hour + 1].AverageValue >= 0 then
-			return dayStats[hour + 1].AverageValue
-		end
+function BusinessStats:LearnOpponentStrength(day, hour)
+	local fixedDay, fixedHour = FixDayAndHour(day, hour)
+	-- classic mode: nothing was broadcast outside the evening window
+	if TVT.Rules.IsBroadcastHour(fixedHour) ~= 1 then return end
+	local env = {
+		me = TVT.ME,
+		getPastShare = function(playerID, d, h) return TVT.GetPastAudienceShare(playerID, d, h) end,
+		potentialShare = function(d, h) return TVT.getPotentialAudiencePercentage(d, h) end
+	}
+	if AIEvaluate.UpdateOpponentMemory(env, self:GetOpponentMemory(), fixedDay, fixedHour) then
+		-- predictions for that hour used the old estimate
+		TaskSchedule.ForgetPredictions(nil, fixedHour)
 	end
-
-	-- return default values if no stats were found
-	return GetDefaultProgrammeQualityByHour(hour)
+	-- the programme of that hour lost topicality
+	local programme = MY.GetProgrammePlan().GetProgramme(fixedDay, fixedHour)
+	if programme ~= nil then
+		TaskSchedule.ForgetPredictions(programme.GetReferenceID(), nil)
+	end
 end
 
 

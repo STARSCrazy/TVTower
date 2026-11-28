@@ -10,6 +10,14 @@ ADSLOTSTATE_TRAILERMAX_REACHED = 16
 ADSLOTSTATE_NO_AD_FOUND = 32
 ADSLOTSTATE_NO_TRAILER_FOUND = 64
 
+-- candidates (best by the cheap heuristic) whose value is calculated with
+-- the audience model
+local VALUE_CANDIDATE_COUNT = 6
+
+-- the AIEvaluate env of this AI (see GetEvaluationEnv). A module local and
+-- not a task field: it holds functions and engine objects, which must not
+-- end up in savegames (one AI per Lua state).
+local evaluationEnv = nil
 
 _G["TaskSchedule"] = class(AITask, function(c)
 	AITask.init(c)	-- must init base!
@@ -47,8 +55,12 @@ _G["TaskSchedule"] = class(AITask, function(c)
 
 	--guessed audience for an hour for comparison with actual audience
 	c.guessedAudienceHour = {}
+	--raw predicted programme audience (total) by day*24+hour
+	c.predictedAudience = {}
+	--ad revenue per viewer of the own contracts (last known)
+	c.moneyPerViewer = nil
 
-	-- basic audience statistics
+	-- basic audience statistics: relative prediction error (AIEvaluate.UpdateAccuracy)
 	-- this value can then be adjusted for each hour in a long term
     c.guessedAudienceAccuracyTotal = 0.25
     c.guessedAudienceAccuracyTotalCount = 0
@@ -328,12 +340,12 @@ function TaskSchedule:GetGuessedAudienceRiskyness(day, hour, broadcast, block, p
 	-- 1.0 means assuming to get all
 	--local baseRiskyness = 0.90
 
---[[
-    c.guessedAudienceAccuracyTotal = 0.25
-    c.guessedAudienceAccuracyTotalCount = 0
-    c.guessedAudienceAccuracyHourly = {}
-    c.guessedAudienceAccuracyHourlyCount = {}
-]]
+	-- once the prediction error of that hour is known: a safety margin
+	-- from it (the prediction is bias corrected, see GuessedAudienceForHour)
+	local safety = AIEvaluate.SafetyFactor(self, hour % 24)
+	if safety ~= nil then return safety end
+
+	-- fixed guesses for the uncorrected model
 	if hour > 0 and hour < 18 then
 		local factor = 1
 		--guess for the next day, topicality regain not considered in quess
@@ -375,36 +387,216 @@ function TaskSchedule:SortProgrammeLicencesByAttraction(licenceList, day, hour)
 	return licenceList
 end
 --]]
-function TaskSchedule:GetMostAttractiveLicence(licenceList, day, hour)
+-- the best "luaLicences" by the cheap heuristic (AITools:GetBroadcastAttraction)
+function TaskSchedule:PrefilterCandidates(licenceList, day, hour, count)
 	local fixedDay, fixedHour = FixDayAndHour(day, hour)
-	local result = nil
-	local second = nil
-	local resultWeight = 0
-	local currentWeight = 0
-	local bestBroadcasted = nil
-	local bestBroadcasedWeight = 0
-	if (table.count(licenceList) > 0) then
-		for k,v in pairs(licenceList) do
-			currentWeight = AITools:GetBroadcastAttraction(v.licence, fixedDay, fixedHour)
-			if currentWeight > resultWeight then
-				resultWeight = currentWeight
-				second = result
-				result=v
-			end
-			if fixedHour < 2 and v.timesRun ~=nil and currentWeight > bestBroadcasedWeight then
-				bestBroadcasedWeight = currentWeight
-				bestBroadcasted = v
-			end
-		end
-	end
+	if #licenceList <= count then return licenceList end
 
-	--try not to waste first broadcast when fewer people are watching
-	if hour < 19 and second ~=nil and getPlayer().coverage > 0.9 then
-		return second
-	elseif fixedHour < 2 and bestBroadcasted ~=nil then
-		return bestBroadcasted
+	local weights = {}
+	for _, luaLicence in ipairs(licenceList) do
+		weights[luaLicence.Id] = AITools:GetBroadcastAttraction(luaLicence.licence, fixedDay, fixedHour)
+	end
+	local sorted = table.copy(licenceList)
+	table.sort(sorted, function(a, b) return weights[a.Id] > weights[b.Id] end)
+
+	local result = {}
+	for i = 1, count do
+		table.insert(result, sorted[i])
 	end
 	return result
+end
+
+
+-- the licence with the highest programme value (AIEvaluate) for the slot;
+-- returns the "luaLicence" and its value
+function TaskSchedule:ChooseBestLicence(licenceList, day, hour)
+	local fixedDay, fixedHour = FixDayAndHour(day, hour)
+	local candidates = self:PrefilterCandidates(licenceList, fixedDay, fixedHour, VALUE_CANDIDATE_COUNT)
+	local player = getPlayer()
+	return AIEvaluate.BestForSlot(self:GetEvaluationEnv(), candidates, fixedDay, fixedHour, nil, player.Personality, player.Skill, math.random)
+end
+
+
+-- env for AIEvaluate (see there), built once per game day (topicalities
+-- refresh at the begin of a day); money per viewer, phase and the opponent
+-- memory are updated each hour. Predictions are cached per hour, licence
+-- and day; TaskSchedule.ForgetPredictions drops outdated ones.
+function TaskSchedule:GetEvaluationEnv()
+	local player = getPlayer()
+	local today = TVT.GetDay()
+	local hourKey = today * 24 + player.hour
+	if evaluationEnv ~= nil and evaluationEnv.hourKey == hourKey then
+		return evaluationEnv
+	end
+	if evaluationEnv ~= nil and evaluationEnv.day == today then
+		self:UpdateEvaluationEnv(evaluationEnv, hourKey)
+		return evaluationEnv
+	end
+
+	local task = self
+	-- hour -> licenceID -> day -> {total, audience}
+	local predictionCache = {}
+	local potentialCache = {}
+	local function potentialShare(day, hour)
+		local key = day * 24 + hour
+		if potentialCache[key] == nil then
+			potentialCache[key] = TVT.getPotentialAudiencePercentage(day, hour)
+		end
+		return potentialCache[key]
+	end
+
+	local env = {
+		day = today,
+		me = TVT.ME,
+		predictionCache = predictionCache,
+		defaultStrength = GetDefaultProgrammeQualityByHour,
+		potentialShare = potentialShare,
+		getPastShare = function(playerID, day, hour) return TVT.GetPastAudienceShare(playerID, day, hour) end,
+		audienceCorrection = function(hour) return AIEvaluate.AudienceCorrection(task, hour) end
+	}
+
+	-- broadcast: broadcast material or "luaLicence" (cached, no audience flow)
+	env.predict = function(broadcast, day, hour, prev, prevNews, opponents)
+		local entries = nil
+		if type(broadcast) == "table" then
+			if prev == nil and prevNews == nil then
+				if predictionCache[hour] == nil then predictionCache[hour] = {} end
+				if predictionCache[hour][broadcast.Id] == nil then predictionCache[hour][broadcast.Id] = {} end
+				entries = predictionCache[hour][broadcast.Id]
+				local cached = entries[day]
+				if cached ~= nil then return cached.total, cached.audience end
+			end
+			broadcast = TVT.CreateBroadcastMaterialFromSource(broadcast.licence)
+		end
+
+		local total, audience = 0, nil
+		if broadcast ~= nil then
+			audience = task:RunAudiencePrediction(broadcast, day, hour, 1, prev, prevNews, opponents)
+			total = audience.GetTotalSum()
+		end
+		if entries ~= nil then entries[day] = {total = total, audience = audience} end
+		return total, audience
+	end
+
+	env.blocks = function(luaLicence) return luaLicence.blocks end
+
+	-- later blocks see as many viewers as the hour has (potential audience)
+	env.blockAudienceFactor = function(luaLicence, day, hour, blocks)
+		if blocks <= 1 then return 1 end
+		local first = potentialShare(day, hour)
+		if first <= 0 then return 1 end
+		local sum = 0
+		for block = 0, blocks - 1 do
+			local blockDay, blockHour = FixDayAndHour(day, hour + block)
+			sum = sum + potentialShare(blockDay, blockHour)
+		end
+		return sum / (blocks * first)
+	end
+
+	env.topicalityLoss = function(luaLicence) return TaskSchedule.TopicalityLoss(luaLicence) end
+
+	-- image follows the audience quote ranking; paid and trash programmes
+	-- cost image (TProgramme.FinishBroadcastingAsProgramme)
+	env.imageFactor = function(luaLicence)
+		local data = luaLicence.licence.GetData()
+		if data.IsPaid() > 0 then return -1 end
+		if data.IsTrash() > 0 then return 0.5 end
+		return 1
+	end
+
+	self:UpdateEvaluationEnv(env, hourKey)
+	evaluationEnv = env
+	return env
+end
+
+
+-- the hourly part of the evaluation env
+function TaskSchedule:UpdateEvaluationEnv(env, hourKey)
+	local player = getPlayer()
+	env.hourKey = hourKey
+	env.phase = player.phase
+	env.memory = player.Stats:GetOpponentMemory()
+	env.moneyPerViewer = self:GetMoneyPerViewer()
+
+	local opponentText = ""
+	for playerID, strength in pairs(AIEvaluate.OpponentStrengths(env, player.hour)) do
+		opponentText = opponentText .. string.format(" P%d=%.3f", playerID, strength)
+	end
+	self:LogDebug(string.format("Evaluation: moneyPerViewer=%.4f, opponents at %02d:%s", env.moneyPerViewer, player.hour, opponentText))
+end
+
+
+-- drops cached predictions: of a licence whose topicality changed by a
+-- broadcast and/or of an hour whose opponent estimate changed
+function TaskSchedule.ForgetPredictions(licenceID, hour)
+	if evaluationEnv == nil then return end
+	local cache = evaluationEnv.predictionCache
+	if hour ~= nil then cache[hour] = nil end
+	if licenceID ~= nil then
+		for _, licences in pairs(cache) do
+			licences[licenceID] = nil
+		end
+	end
+end
+
+
+-- money lost by broadcasting the licence once: the engine cuts the
+-- topicality by at least 28 % and the price falls by half of the
+-- topicality lost (TProgrammeData.GetPrice)
+function TaskSchedule.TopicalityLoss(luaLicence)
+	local price = luaLicence.licence.GetPrice(TVT.ME)
+	if price == nil or price <= 0 then return 0 end
+	local topicality = luaLicence.topicality or 0
+	local maxTopicality = luaLicence.maxTopicality or topicality
+	local fullPrice = price / math.max(0.5, 1 - (maxTopicality - topicality) / 2)
+	return fullPrice / 2 * AIEvaluate.TOPICALITY_CUT * topicality
+end
+
+
+-- ad revenue per viewer of the own contracts (profit per spot / minimum
+-- audience); remembers the last value for times without contracts
+function TaskSchedule:GetMoneyPerViewer()
+	local profitSum = 0
+	local audienceSum = 0
+	for _, contract in ipairs(self:GetAllAdContracts()) do
+		local spots = contract.GetSpotCount()
+		local minAudience = contract.GetMinAudience(TVT.ME)
+		if spots > 0 and minAudience > 0 then
+			profitSum = profitSum + contract.GetProfit(TVT.ME) / spots
+			audienceSum = audienceSum + minAudience
+		end
+	end
+	if audienceSum > 0 then
+		self.moneyPerViewer = profitSum / audienceSum
+	end
+	return self.moneyPerViewer or 0.05
+end
+
+
+-- remember the raw predicted audience of the programme planned for a slot
+function TaskSchedule:StorePrediction(day, hour, total)
+	if total == nil or total <= 0 then return end
+	if self.predictedAudience == nil then self.predictedAudience = {} end
+	self.predictedAudience[day * 24 + hour] = total
+end
+
+
+-- compare the prediction for the hour with the actual audience
+-- (guessedAudienceAccuracy*); old predictions are dropped
+function TaskSchedule:TrackPredictionAccuracy(day, hour, actual)
+	if self.predictedAudience == nil then self.predictedAudience = {} end
+	local key = day * 24 + hour
+	local predicted = self.predictedAudience[key]
+	local relError = nil
+	if predicted ~= nil then
+		relError = AIEvaluate.UpdateAccuracy(self, hour, predicted, actual)
+		self:LogDebug(string.format("Audience prediction %d/%02d: predicted %d, actual %d, error %.2f (hour avg %.2f, total %.2f)",
+			day, hour, predicted, actual, relError, self.guessedAudienceAccuracyHourly[hour + 1], self.guessedAudienceAccuracyTotal))
+	end
+	for k, _ in pairs(self.predictedAudience) do
+		if k <= key then self.predictedAudience[k] = nil end
+	end
+	return relError
 end
 
 function TaskSchedule:FilterInfomercialsByMaxRerunsToday(infomercialList, maxRerunsToday, day)
@@ -809,12 +1001,7 @@ end
 
 function TaskSchedule:GetBestProgrammeLicenceForBlock(day, hour, level, forbiddenIDs)
 	local licenceList = self:GetProgrammeLicencesForBlock(day, hour, level, forbiddenIDs)
-	return self:GetMostAttractiveLicence(licenceList, day, hour)
-
-	--complete sorting not necessary - retrieve only first
-	--licenceList = self:SortProgrammeLicencesByAttraction(licenceList, day, hour)
-	-- return first or "nil" if list is empty
-	--return table.first(licenceList)
+	return self:ChooseBestLicence(licenceList, day, hour)
 end
 
 
@@ -1127,17 +1314,9 @@ function TaskSchedule:GuessedAudienceForHour(day, hour, broadcast, block, guessC
 	-- predicted level of the news show for the given time
 	--self:GuessedNewsAudienceForHour(day, hour)
 
-	local level = AITools:GetAudienceQualityLevel(fixedDay, fixedHour)
-	-- average quality of a broadcast with the predicted level
-	local avgQuality = AITools:GetAverageBroadcastQualityByLevel(level)
-	local statQuality1 = self.Player.Stats:GetAverageQualityByHour(1, hour)
-	local statQuality2 = self.Player.Stats:GetAverageQualityByHour(2, hour)
-	local statQuality3 = self.Player.Stats:GetAverageQualityByHour(3, hour)
-	local statQuality4 = self.Player.Stats:GetAverageQualityByHour(4, hour)
-
-	local qualities = {statQuality1, statQuality2, statQuality3, statQuality4}
-
-	local guessedAudience = self:PredictAudience(broadcast, qualities, fixedDay, fixedHour, block, nil, nil)
+	-- opponents: estimated from their past audience (AIEvaluate)
+	local guessedAudience = self:PredictAudience(broadcast, nil, fixedDay, fixedHour, block, nil, nil)
+	self.lastPredictedAudienceTotal = guessedAudience.GetTotalSum()
 
 --	local globalPercentageByHour = AITools:GetMaxAudiencePercentage(fixedDay, fixedHour)
 --	local exclusiveMaxAudience = TVT.getExclusiveMaxAudience()
@@ -1146,9 +1325,10 @@ function TaskSchedule:GuessedAudienceForHour(day, hour, broadcast, block, guessC
 --	self.log["GuessedAudienceForHour"] = "GUESSED: Hour=" .. hour .. "  Lvl=" .. level .. "  Audience: guess=" .. math.round(guessedAudience.GetTotalSum()) .. "  atTV=".. math.round(MY.getReceivers()*globalPercentageByHour) .. "  avgQ="..avgQuality .. "  statQ="..statQuality1.."/"..statQuality2.."/"..statQuality3.."/"..statQuality4 .. "   riskyness="..riskyness
 --	self:LogDebug( self.log["GuessedAudienceForHour"] )
 
-	--modify by some player specific riskyness about guessing wrong
-	--and history stats about how wrong we guessed in the past
-	guessedAudience = guessedAudience.MultiplyString(tostring(riskyness))
+	--modify by the learnt bias of the model, some player specific riskyness
+	--about guessing wrong and history stats about how wrong we guessed in the past
+	local correction = AIEvaluate.AudienceCorrection(self, fixedHour)
+	guessedAudience = guessedAudience.MultiplyString(tostring(correction * riskyness))
 
 	return guessedAudience
 end
@@ -1185,89 +1365,80 @@ function TaskSchedule:GuessedNewsAudienceForHour(day, hour, newsBroadcast, guess
 end
 
 
-function TaskSchedule:PredictAudience(broadcast, qualities, day, hour, block, previousBroadcastAttraction, previousNewsBroadcastAttraction, storePrediction)
-	if broadcast ~= nil then
-		if block == nil then block = 1; end
+-- own audience for the broadcast via the engine model (TVT.audiencePredictor)
+-- qualities: optional table playerID -> assumed attraction of the
+-- opponents; without it they are estimated from their past audience
+-- (AIEvaluate.EstimateOpponentStrength) - never from hidden quality
+function TaskSchedule:PredictAudience(broadcast, qualities, day, hour, block, previousBroadcastAttraction, previousNewsBroadcastAttraction)
+	if broadcast == nil then
+		return TVT.audiencePredictor.GetEmptyAudience()
+	end
 
-		if self.Player.LastStationMapMarketAnalysis == 0 or TVT.audiencePredictor.GetMarketCount() == 0 then
-			TVT.audiencePredictor.RefreshMarkets()
-			self.Player.LastStationMapMarketAnalysis = self.Player.WorldTicks
-			self:LogDebug("RefreshMarkets() - never analyzed before")
-		-- until stationmap tasks are balanced in - we avoid outdated ones
-
-		elseif self.Player.WorldTicks - self.Player.LastStationMapMarketAnalysis > 1000  then
-			TVT.audiencePredictor.RefreshMarkets()
-			self.Player.LastStationMapMarketAnalysis = self.Player.WorldTicks
-			self:LogDebug("RefreshMarkets() - previous analysis too old")
+	local opponents
+	if qualities ~= nil then
+		opponents = {}
+		for playerID = 1, 4 do
+			if playerID ~= TVT.ME then opponents[playerID] = qualities[playerID] end
 		end
+	else
+		opponents = AIEvaluate.OpponentStrengths(self:GetEvaluationEnv(), hour)
+	end
+	return self:RunAudiencePrediction(broadcast, day, hour, block, previousBroadcastAttraction, previousNewsBroadcastAttraction, opponents)
+end
 
 
-		local broadcastQuality = broadcast.GetQuality()
-		for i=1,4 do
-			-- assume they all send at least a bit as good programme/news as we do
-			local q = math.max(qualities[i], 0.6*qualities[i] + 0.4 * broadcastQuality) -- Lua-arrays are 1 based
+-- runs the engine prediction for the own broadcast against opponents with
+-- the given strengths (playerID -> average attraction)
+function TaskSchedule:RunAudiencePrediction(broadcast, day, hour, block, previousBroadcastAttraction, previousNewsBroadcastAttraction, opponents)
+	if block == nil then block = 1; end
 
--- ATTENTION:
-			-- for now we cheat and mix in the REAL quality even if
-			-- we are not knowing them (no generic room key)
-			local realQ = TVT.getBroadcastedProgrammeQuality(day,hour,i)
-			if realQ > 0.001 then
-				q = 0.7 * q + 0.3 * realQ
-				--self:LogDebug(TVT.ME..":  player #"..i.."  "..day.."/"..hour..":  q="..q.."  realQ="..realQ)
-			end
-			TVT.audiencePredictor.SetAverageValueAttractionString(i, tostring(q))
+	if self.Player.LastStationMapMarketAnalysis == 0 or TVT.audiencePredictor.GetMarketCount() == 0 then
+		TVT.audiencePredictor.RefreshMarkets()
+		self.Player.LastStationMapMarketAnalysis = self.Player.WorldTicks
+		self:LogDebug("RefreshMarkets() - never analyzed before")
+	-- until stationmap tasks are balanced in - we avoid outdated ones
+	elseif self.Player.WorldTicks - self.Player.LastStationMapMarketAnalysis > 1000  then
+		TVT.audiencePredictor.RefreshMarkets()
+		self.Player.LastStationMapMarketAnalysis = self.Player.WorldTicks
+		self:LogDebug("RefreshMarkets() - previous analysis too old")
+	end
 
-		end
+	for playerID, strength in pairs(opponents) do
+		TVT.audiencePredictor.SetAverageValueAttractionString(playerID, tostring(strength))
+	end
 
-
-		local previousDay, previousHour = FixDayAndHour(day, hour-1)
-		if previousBroadcastAttraction == nil then
-			previousBroadcastAttraction = self.Player.Stats.BroadcastStatistics:GetAttraction(previousDay, previousHour, TVT.Constants.BroadcastMaterialType.PROGRAMME)
-		end
+	local previousDay, previousHour = FixDayAndHour(day, hour-1)
+	if previousBroadcastAttraction == nil then
+		previousBroadcastAttraction = self.Player.Stats.BroadcastStatistics:GetAttraction(previousDay, previousHour, TVT.Constants.BroadcastMaterialType.PROGRAMME)
+	end
+	if previousNewsBroadcastAttraction == nil then
+		previousNewsBroadcastAttraction = self.Player.Stats.BroadcastStatistics:GetAttraction(previousDay, previousHour, TVT.Constants.BroadcastMaterialType.NEWSSHOW)
 		if previousNewsBroadcastAttraction == nil then
-			previousNewsBroadcastAttraction = self.Player.Stats.BroadcastStatistics:GetAttraction(previousDay, previousHour, TVT.Constants.BroadcastMaterialType.NEWSSHOW)
-			if previousNewsBroadcastAttraction == nil then
-				--check for older news show (up to 6 hours) but with less
-				--attractivity the older the news is
-				for i = 1, 6 do
-					local lastNewsDay, lastNewsHour = FixDayAndHour(previousDay, previousHour - i)
-					previousNewsBroadcastAttraction = self.Player.Stats.BroadcastStatistics:GetAttraction(lastNewsDay, lastNewsHour, TVT.Constants.BroadcastMaterialType.NEWSSHOW)
-					if previousNewsBroadcastAttraction ~= nil then
-						previousNewsBroadcastAttraction = TVT.CopyBasicAudienceAttraction(previousNewsBroadcastAttraction, 1.0 - i*0.1)
-						break
-					end
+			--check for older news show (up to 6 hours) but with less
+			--attractivity the older the news is
+			for i = 1, 6 do
+				local lastNewsDay, lastNewsHour = FixDayAndHour(previousDay, previousHour - i)
+				previousNewsBroadcastAttraction = self.Player.Stats.BroadcastStatistics:GetAttraction(lastNewsDay, lastNewsHour, TVT.Constants.BroadcastMaterialType.NEWSSHOW)
+				if previousNewsBroadcastAttraction ~= nil then
+					previousNewsBroadcastAttraction = TVT.CopyBasicAudienceAttraction(previousNewsBroadcastAttraction, 1.0 - i*0.1)
+					break
 				end
 			end
 		end
-
-		-- assign our well known basic attraction (this already includes
-		-- audience flow assumptions)
---		local broadcastAttraction = broadcast.GetStaticAudienceAttraction(hour, block, previousBroadcastAttraction, previousNewsBroadcastAttraction)
-		if block > 1 then
-			--#547 when passing the actual attraction of a programme for the followup block,
-			--the prediction is sometimes off by more than 200%
-			previousBroadcastAttraction = Null
-		end
-		local broadcastAttraction = broadcast.GetAudienceAttraction(hour, block, previousBroadcastAttraction, previousNewsBroadcastAttraction, False, False)
-		TVT.audiencePredictor.SetAttraction(TVT.ME, broadcastAttraction)
-		-- do the real prediction work
-		TVT.audiencePredictor.RunPrediction(day, hour)
-		local predictedAudience = TVT.audiencePredictor.GetAudience(TVT.ME)
-
-		--store predicted attraction
-		if storePrediction ~= false then
-			if broadcast.isUsedAsType(TVT.Constants.BroadcastMaterialType.NEWSSHOW) == 1 then
-				--self:LogDebug("STORE PREDICT - "..day.."/"..hour)
---				self.Player.Stats.BroadcastStatistics:AddBroadcast(day, hour, TVT.Constants.BroadcastMaterialType.NEWSSHOW, broadcastAttraction, predictedAudience.GetTotalSum())
-			elseif broadcast.isUsedAsType(TVT.Constants.BroadcastMaterialType.PROGRAMME) == 1 then
---				self.Player.Stats.BroadcastStatistics:AddBroadcast(day, hour, TVT.Constants.BroadcastMaterialType.PROGRAMME, broadcastAttraction, predictedAudience.GetTotalSum())
-			end
-		end
-
-		return predictedAudience
-	else
-		return TVT.audiencePredictor.GetEmptyAudience()
 	end
+
+	-- assign our well known basic attraction (this already includes
+	-- audience flow assumptions)
+	if block > 1 then
+		--#547 when passing the actual attraction of a programme for the followup block,
+		--the prediction is sometimes off by more than 200%
+		previousBroadcastAttraction = nil
+	end
+	local broadcastAttraction = broadcast.GetAudienceAttraction(hour, block, previousBroadcastAttraction, previousNewsBroadcastAttraction, false, false)
+	TVT.audiencePredictor.SetAttraction(TVT.ME, broadcastAttraction)
+	-- do the real prediction work
+	TVT.audiencePredictor.RunPrediction(day, hour)
+	return TVT.audiencePredictor.GetAudience(TVT.ME)
 end
 
 
@@ -1885,7 +2056,11 @@ function JobAdSchedule:FillSlot(day, hour, guessedAudience)
 	-- add for debug screen - do not overwrite, if it is not a guessed but the real audience
 	if fixedHour ~= getPlayer().hour then
 		self.Task.guessedAudienceHour[fixedHour] = guessedAudience
-		MY.SetAIData("guessedaudience_" .. fixedDay .."_".. fixedHour, guessedAudience) 
+		MY.SetAIData("guessedaudience_" .. fixedDay .."_".. fixedHour, guessedAudience)
+		-- for the prediction accuracy statistics (model value without riskyness)
+		if previousProgramme ~= nil then
+			self.Task:StorePrediction(fixedDay, fixedHour, self.Task.lastPredictedAudienceTotal)
+		end
 	end
 
 	-- send a trailer:
@@ -2278,7 +2453,6 @@ end
 
 
 
--- plan/optimize the existing schedule for the given time slot
 function JobProgrammeSchedule:FillSlot(day, hour)
 	-- a) replace infomercials with programme during primetime
 	-- b) replace infomercials with ones providing higher income
@@ -2361,9 +2535,11 @@ function JobProgrammeSchedule:FillSlot(day, hour)
 		-- table.insert(forbiddenIDs, previousBroadcastMaterial.GetReferenceID())
 
 	-- avoid running the same programme too often a day
+	-- (the count includes this slot: replace only if it also runs elsewhere
+	--  today - otherwise every planning run would replace every slot)
 	elseif currentBroadcastMaterial.isType(TVT.Constants.BroadcastMaterialType.PROGRAMME) == 1 then
 		local sentAndPlannedToday = TVT.of_GetBroadcastMaterialInProgrammePlanCount(currentBroadcastMaterial.GetReferenceID(), fixedDay, 1, 1, 0)
-		if sentAndPlannedToday >= 1 and TVT.of_getProgrammeLicenceCount() >= 4 then
+		if sentAndPlannedToday >= 2 and TVT.of_getProgrammeLicenceCount() >= 4 then
 			replaceCurrentBroadcast = true
 			chosenBroadcastLog = "Run too often (" .. sentAndPlannedToday .. "x)."
 

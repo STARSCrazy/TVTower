@@ -445,7 +445,10 @@ function AIProfile.PhaseWeight(personality, phase, key)
 	local weight = phaseWeights[key] or 1.0
 	if personality == nil then return weight end
 
-	-- each factor is 1.0 for the default personality's middle values
+	-- each factor is 1.0 in the middle of its knob (profitImage 50,
+	-- expansionDrive 5, production 5); the constructor defaults
+	-- (profitImage 30, production 3) give money 1.12, image/betty 0.88
+	-- and production 0.8 - callers compare weights, they do not rely on 1.0
 	local image = personality.profitImage / 100
 	if key == "money" then
 		weight = weight * (1.3 - 0.6 * image)
@@ -525,7 +528,7 @@ function AIProfile.Describe(player)
 		" noise=" .. s.priorityNoise .. " mistakes=" .. s.mistakeRate ..
 		" | styles=" .. p.mainStyle .. "/" .. p.secondaryStyle ..
 		string.format(" risk=%.1f profitImage=%.0f news=%.1f expansion=%.1f aggression=%.1f production=%.1f expansionDrive=%.1f",
-			p.risk, p.profitImage, p.news, p.expansion, p.aggression, p.production, p.expansionDrive) ..
+			p.risk, p.profitImage, p.news, p.expansion, p.aggression, p.production, (p.expansionDrive or 5)) ..
 		(p.productionFocus ~= "" and (" focus=" .. p.productionFocus) or "")
 end
 -- <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
