@@ -1,6 +1,6 @@
 # Classic-Sendemodus (MadTV-Sendezeiten) – Design
 
-Stand: 2026-11-28 · Zweig: `feature/classic-broadcast-mode` · Fork `STARSCrazy/TVTower`
+Stand: 2026-11-28, umgesetzt (alle Plan-Tasks fertig, finale Review-Runde eingearbeitet; Abweichungen siehe „Umsetzungsstand / Abweichungen“ am Ende) · Zweig: `feature/classic-broadcast-mode` · Fork `STARSCrazy/TVTower`
 
 Dies ist Projekt 1 von 3 (Sendezeit-Modus → KI → Bugs). KI-Stärke und Bugfixes sind eigene Projekte.
 
@@ -206,3 +206,54 @@ Builder; wichtig ist, dass um 01:00 nichts mehr und vor 18:00 noch nichts gesend
 ## Offene Ideen für später
 - Abrechnung im Klassik-Modus auf 01:00 verschieben.
 - Weitere Fenster im Menü (z. B. bis 02:00 für Nachtfilme).
+
+
+## Umsetzungsstand / Abweichungen
+
+Gebaut wurde alles aus „Ziele“ 1–7 auf dem Zweig `feature/classic-broadcast-mode`:
+
+- **Regel und Menü:** `TGameRules` mit `broadcastMode`, `workdayStartHour`, `broadcastStartHour`,
+  `broadcastEndHour` und den Hilfsfunktionen (`IsClassicMode`, `IsBroadcastHour`, `IsWorkdayHour`,
+  `GetEveningHours`, `GetEveningDay`, `GetPlanDayAndHour` plus Lua-Varianten). Checkbox
+  `gui24HoursDay` aktiv (angehakt = 24h), Regel in `NET_GAMESETTINGS`, DEV-Schlüssel
+  `DEV_BROADCAST_MODE`. Missionen erzwingen 24h, auch gegen den DEV-Schlüssel.
+- **Sendepause:** Planer, Plan-Regeln und `GameEvents.OnMinute` sperren bzw. überspringen die
+  Stunden außerhalb des Fensters (auch Nachrichten); kein Ausfall, kein Chef-Ärger, keine Statistik;
+  Störungskette startet um 18:00 frisch; Sendepause-Hinweis statt Ausfallbild. Auch Neuberechnungen
+  (Sender verkauft, Spieler-Neustart) schreiben in der Pause weder Zuschauer noch Ausfall.
+- **Planer:** eine Seite = ein Sendeabend (18–0), rechts die Werbeverträge des Abends.
+- **Angebot:** Filmhändler, Auktion und Drehbuchagentur filtern nach dem Fenster (Lizenz-Zeitslot,
+  Live-Anstoß, mehrteilige Sendungen bis Sendeschluss). Nachtware wird im Klassik-Modus seltener
+  angeboten (`classicNightProgrammeOfferMod`).
+- **Feierabend und Spielstart:** Zustandsmaschine `TClassicWorkday` (Rauslaufen um 01:00 bei
+  stehender Uhr, Feierabend-Bildschirm mit Schnelldurchlauf, 17:00 hereinkommen und zum Chef);
+  Speichern in der Nacht gesperrt, Autosave wird nachgeholt; Betty während des Arbeitstags offen;
+  Chef prüft Störungen um 17:00.
+- **KI:** plant je Abend, handelt nachts nicht (Figurbefehle auf Engine-Seite gesperrt), bekommt
+  `OnWorkdayBegins`.
+- **Balancing:** Faktoren `classicAdDaysToFinishMod` (1,5), `classicAdSpotCountMod` (1,0),
+  `classicNightProgrammeOfferMod` (0,5); Testspiele siehe `docs/superpowers/plans/2026-11-28-classic-balance-log.md`.
+
+Entscheidungen, die von diesem Entwurf abweichen:
+
+- **Frist der Werbeverträge = Ende des Sendeabends.** Ein Spot um 0:00 des letzten Abends zählt noch.
+  Die Prüfung der Vertragsstrafen läuft im Klassik-Modus darum um 01:00 (Sendeschluss), nicht um
+  Mitternacht. Der Rest der Abrechnung bleibt um Mitternacht (`Game_OnDay`). Verträge, die
+  zwischen 0:00 und 1:00 unterschrieben werden, zählen zum laufenden Abend.
+- **Störungszähler des Chefs** werden durch das Chef-Gespräch zurückgesetzt (Rückfall: 18:00),
+  nicht direkt nach der Prüfung um 17:00. Sonst wären sie gelöscht, bevor das Gespräch sie nutzt.
+- **Uhr nach dem Hereinkommen:** sie läuft weiter, sobald das Chef-Gespräch des menschlichen
+  Spielers beginnt. Auf die Ankunft der KI-Figuren wird nicht gewartet (eine hängende KI-Figur
+  darf den Menschen nicht blockieren); die KI verliert dadurch ein paar Minuten um 17:00.
+- **Werbeagentur wird nicht gefiltert.** Es gibt keinen Vertragstyp, der nur nachts sendbar ist;
+  ein Filter bräuchte ein neues Design.
+- **„Archiv-Neuzugänge“** im Abschnitt „Angebot“ ist als die Auktion des Filmhändlers umgesetzt.
+
+Bekannte Grenzen:
+
+- **Netzwerkspiel:** übertragen wird nur die Regel. Die Checkbox beim Client zeigt den Wert
+  ggf. nicht richtig an; die Feierabend-Zustandsmaschine pro Client ist ungetestet.
+- **F1/F8** (Spielhilfe, Schnellstand laden) sind während des Feierabends gesperrt, weil alle Eingaben
+  gesperrt sind.
+- `unittests/test_broadcast.bmx` bleibt aus der Testsuite ausgeschlossen: seine Sollwerte sind
+  veraltet (unabhängig von diesem Feature).
