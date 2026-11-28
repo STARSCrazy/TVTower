@@ -6919,6 +6919,8 @@ endrem
 		EndIf
 
 		'broadcasts change at xx:00, xx:05, xx:55
+		'(in a broadcast pause nothing is logged in and no audience is
+		' computed - see TPlayerProgrammePlan.IsBroadcastPauseHour())
 		If minute = 5 Or minute = 55 Or minute = 0
 			Local broadcastMaterial:TBroadcastMaterial
 
@@ -6982,8 +6984,10 @@ endrem
 		'inform about broadcasts starting / ending
 		'-> earn call-in profit
 		'-> cut topicality
-		If (minute = 5 Or minute = 55 Or minute = 0) Or ..
-		   (minute = 4 Or minute = 54 Or minute = 59)
+		'(nothing to inform about in a broadcast pause - classic mode)
+		If ((minute = 5 Or minute = 55 Or minute = 0) Or ..
+		   (minute = 4 Or minute = 54 Or minute = 59)) And ..
+		   Not TPlayerProgrammePlan.IsBroadcastPauseHour(hour)
 
 			'send out an event for "block types" to begin/finish now
 			'this enables to run things before manipulation like

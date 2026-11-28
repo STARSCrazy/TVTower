@@ -27,6 +27,7 @@ AI_WILL_TAKE_OVER_THIS_PLAYER          = L'IA va prendre en charge ce joueur.
 
 STATISTICS_NOT_AVAILABLE    = Statistiques non disponibles
 BROADCASTING_OUTAGE         = Panne de diffusion
+BROADCAST_PAUSE             = Off air
 ADVERTISMENT                = Publicité
 BLOCK                       = Bloc
 BLOCKS                      = Blocs

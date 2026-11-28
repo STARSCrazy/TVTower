@@ -27,6 +27,7 @@ AI_WILL_TAKE_OVER_THIS_PLAYER          = ШІ візьме під контрол
 
 STATISTICS_NOT_AVAILABLE    = Статистика недоступна
 BROADCASTING_OUTAGE         = Відключення мовлення!
+BROADCAST_PAUSE             = Off air
 ADVERTISMENT                = Реклама
 BLOCK                       = блок
 BLOCKS                      = блоки

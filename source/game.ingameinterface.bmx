@@ -383,9 +383,15 @@ Type TInGameInterface
 			CurrentProgrammeOverlay = Null
 			CurrentProgramme = Null
 			Local contentPrefix:String = "~n"
+			Local broadcastPause:Int = TPlayerProgrammePlan.IsBroadcastPauseHour(GetWorldTime().GetDayHour())
 
 			if programmePlan	'similar to "ShowChannel<>0"
-				If GetWorldTime().GetDayMinute() >= 55
+				'broadcast pause (classic mode): no picture, just noise
+				If broadcastPause
+					_interfaceTVfamily.Update(ShowChannel, Null)
+					CurrentProgrammeToolTip.TitleBGtype = 3
+					CurrentProgrammeText = getLocale("BROADCAST_PAUSE")
+				ElseIf GetWorldTime().GetDayMinute() >= 55
 					Local obj:TBroadcastMaterial = programmePlan.GetAdvertisement()
 					CurrentProgramme = getCustomSprite(obj)
 					_interfaceTVfamily.Update(ShowChannel, programmePlan.GetProgramme())
@@ -505,7 +511,8 @@ Type TInGameInterface
 
 
 					'show additional information if channel is player's channel
-					If programmePlan.owner = GetPlayerBaseCollection().playerID
+					'(nothing planned/plannable in a broadcast pause)
+					If programmePlan.owner = GetPlayerBaseCollection().playerID And Not broadcastPause
 						If GetWorldTime().GetDayMinute() >= 5 And GetWorldTime().GetDayMinute() < 55
 							Local obj:TBroadcastMaterial = programmePlan.GetAdvertisement()
 							If TAdvertisement(obj)
@@ -850,6 +857,10 @@ Type TInGameInterface
 				noiseDisplace.SetXY(Rand(0, int(noiseDisplace.w)),Rand(0, int(noiseDisplace.h)))
 				ChangeNoiseTimer = 0.0
 				NoiseAlpha = 0.45 - (Rand(0,20)*0.01)
+				'broadcast pause: nothing but noise
+				If TPlayerProgrammePlan.IsBroadcastPauseHour(GetWorldTime().GetDayHour())
+					NoiseAlpha :+ 0.5
+				EndIf
 			EndIf
 		EndIf
 	End Method

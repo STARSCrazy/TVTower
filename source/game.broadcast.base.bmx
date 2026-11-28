@@ -20,6 +20,7 @@ Import "game.modifier.base.bmx"
 Import "game.publicimage.bmx"
 Import "game.stationmap.bmx"
 Import "game.world.worldtime.bmx"
+Import "game.gamerules.bmx"
 
 
 Global modKeyStationMap_Audience_WeatherModLS:TLowerString = New TLowerString.Create("StationMap.Audience.WeatherMod")
@@ -208,10 +209,36 @@ Type TBroadcastManager
 	End Method
 	
 
+	'empties the audience results of all players (eg. in a broadcast
+	'pause) without computing a broadcast (no outage, no image change)
+	Method ResetAudienceResults()
+		For Local playerID:Int = 1 To 4
+			SetAudienceResult(playerID, New TAudienceResult)
+		Next
+	End Method
+
+
+	'returns the given predecessor if it may influence the current
+	'broadcast (audience flow, outage chain ...).
+	'After a broadcast pause (classic mode) everything starts fresh:
+	'broadcasts from before the pause are ignored.
+	Function GetPredecessorBroadcast:TBroadcast(predecessor:TBroadcast, current:TBroadcast)
+		If Not predecessor Or Not current Then Return predecessor
+		'same hour (eg. news show before the programme)
+		If predecessor.Time >= current.Time Then Return predecessor
+
+		Local previousHour:Int = GetWorldTime().GetDayHour(current.Time - TWorldTime.HOURLENGTH)
+		If Not GameRules.IsBroadcastHour(previousHour) Then Return Null
+
+		Return predecessor
+	End Function
+
+
 	'recalculates the audience of the given player
 	'other players DO NOT get adjusted (audience is "lost", not transferred)
 	Method ReComputePlayerAudience:Int(playerID:Int)
-		GetCurrentBroadcast().ReComputeAudienceOnlyForPlayer(playerID, Sequence.GetBeforeProgrammeBroadcast(), Sequence.GetBeforeNewsShowBroadcast())
+		Local bc:TBroadcast = GetCurrentBroadcast()
+		bc.ReComputeAudienceOnlyForPlayer(playerID, GetPredecessorBroadcast(Sequence.GetBeforeProgrammeBroadcast(), bc), GetPredecessorBroadcast(Sequence.GetBeforeNewsShowBroadcast(), bc))
 		SetAudienceResult(playerID, GetCurrentBroadcast().GetAudienceResult(playerID))
 	End Method
 
@@ -273,9 +300,11 @@ Type TBroadcastManager
 		bc.AudienceResults[3] = New TAudienceResult
 
 		'compute attractions for each player's broadcasts
+		Local lastProgrammeBroadcast:TBroadcast = GetPredecessorBroadcast(Sequence.GetBeforeProgrammeBroadcast(), bc)
+		Local lastNewsShowBroadcast:TBroadcast = GetPredecessorBroadcast(Sequence.GetBeforeNewsShowBroadcast(), bc)
 		Local attractions:TAudienceAttraction[4]
 		For Local i:Int = 1 To 4
-			attractions[i-1] = bc.ComputeAttraction(i, Sequence.GetBeforeProgrammeBroadcast(), Sequence.GetBeforeNewsShowBroadcast())
+			attractions[i-1] = bc.ComputeAttraction(i, lastProgrammeBroadcast, lastNewsShowBroadcast)
 		Next
 
 		'compute the audience for the given broadcasts

@@ -184,3 +184,151 @@ Type ClassicModePlanTest Extends TTest
 		assertEqualsI(1, plan.AdvertisementPlaceable(CrAd(), 5, 10))
 	End Method
 End Type
+
+
+Type ClassicModePauseTest Extends TTest
+	Field plan:TPlayerProgrammePlan
+	Field boss:TPlayerBoss
+	Field oldTimeGone:Long
+
+	Method InitTest() { before }
+		GameRules.Reset()
+		TTestKit.SetGame()
+		TTestKit.SetPlayer()
+		TTestKit.SetPublicImages()
+		GetBroadcastManager().Reset()
+		GetDailyBroadcastStatisticCollection().Initialize()
+		plan = New TPlayerProgrammePlan.Create(1)
+
+		boss = New TPlayerBoss
+		GetPlayerBossCollection().Set(1, boss)
+		GetPlayerBossCollection().Initialize()
+
+		oldTimeGone = GetWorldTime().GetTimeGone()
+	End Method
+
+	Method ExitTest() { after }
+		GetWorldTime().SetTimeGone(oldTimeGone)
+		EventManager.UnregisterListenersArray(TPlayerBossCollection._eventListeners)
+		TPlayerBossCollection._eventListeners = New TEventListenerBase[0]
+		GetPlayerBossCollection().Set(1, Null)
+		GetBroadcastManager().Reset()
+		GameRules.Reset()
+		TTestKit.RemoveGame()
+	End Method
+
+	Method SetClassic()
+		GameRules.broadcastMode = TGameRules.BROADCASTMODE_CLASSIC
+	End Method
+
+	Method SetTime(day:Int, hour:Int, minute:Int)
+		GetWorldTime().SetTimeGone(GetWorldTime().GetTimeGoneForGameTime(0, day, hour, minute))
+	End Method
+
+	'runs all broadcast steps of an hour like GameEvents.OnMinute does
+	'withTestMarket: compute the audience with a test market instead
+	'of CalculateCurrentBroadcastAudience() (which needs a station map)
+	Method RunHour(day:Int, hour:Int, withTestMarket:Int = False)
+		For Local minute:Int = EachIn [0, 4, 5, 54, 55, 59]
+			SetTime(day, hour, minute)
+			If minute = 0 Or minute = 5 Or minute = 55
+				plan.LogInCurrentBroadcast(day, hour, minute)
+				If Not withTestMarket
+					TPlayerProgrammePlan.CalculateCurrentBroadcastAudience(day, hour, minute)
+				ElseIf minute = 0
+					GetBroadcastManager().BroadcastCommon(day, hour, TVTBroadcastMaterialType.NEWSSHOW, 0, CrTestBroadcast())
+				ElseIf minute = 5
+					GetBroadcastManager().BroadcastProgramme(day, hour, 0, CrTestBroadcast())
+				EndIf
+			EndIf
+			plan.InformCurrentBroadcast(day, hour, minute)
+		Next
+	End Method
+
+	Method CrTestBroadcast:TBroadcast()
+		Local bc:TBroadcast = New TBroadcast
+		bc.AudienceMarkets.AddLast(TTestKit.CrAudienceMarketCalculation(1000000, [1]))
+		Return bc
+	End Method
+
+	'broadcasts the currently logged in programme with a test market
+	'(no station map needed)
+	Method BroadcastProgrammeAt:TBroadcast(day:Int, hour:Int)
+		SetTime(day, hour, 5)
+		plan.LogInCurrentBroadcast(day, hour, 5)
+		Local bc:TBroadcast = CrTestBroadcast()
+		GetBroadcastManager().BroadcastProgramme(day, hour, 0, bc)
+		Return bc
+	End Method
+
+	Method TestPauseHourIsGate() { test }
+		assertFalse(TPlayerProgrammePlan.IsBroadcastPauseHour(3), "24h: 3")
+		SetClassic()
+		assertTrue(TPlayerProgrammePlan.IsBroadcastPauseHour(3), "classic: 3")
+		assertTrue(TPlayerProgrammePlan.IsBroadcastPauseHour(17), "classic: 17")
+		assertFalse(TPlayerProgrammePlan.IsBroadcastPauseHour(18), "classic: 18")
+		assertFalse(TPlayerProgrammePlan.IsBroadcastPauseHour(0), "classic: 0")
+	End Method
+
+	Method TestPauseHourNoOutageStatistic() { test }
+		SetClassic()
+		RunHour(5, 3)
+		Local stat:TDailyBroadcastStatistic = GetDailyBroadcastStatistic(5, False)
+		If stat
+			assertNull(stat.GetAudienceResult(1, 3), "programme stat at 3")
+			assertNull(stat.GetNewsAudienceResult(1, 3), "news stat at 3")
+			assertNull(stat.GetAdAudienceResult(1, 3), "ad stat at 3")
+		EndIf
+		assertEqualsI(0, boss.registeredProgrammeMalfunctions, "programme malfunctions")
+		assertEqualsI(0, boss.registeredNewsMalfunctions, "news malfunctions")
+		assertEqualsI(0, GetBroadcastManager().GetCurrentAudience(1), "audience")
+	End Method
+
+	Method TestPauseHourNoNews() { test }
+		SetClassic()
+		'a news show logged in at 0:00 (inside the window) ...
+		SetTime(6, 0, 0)
+		assertNotNull(plan.LogInCurrentBroadcast(6, 0, 0), "news at 0")
+		assertNotNull(GetBroadcastManager().GetCurrentNewsShowBroadcastMaterial(1), "current news at 0")
+		'... must not stay on air in the pause and no new one is made
+		SetTime(6, 3, 0)
+		assertNull(plan.LogInCurrentBroadcast(6, 3, 0), "news at 3")
+		assertNull(GetBroadcastManager().GetCurrentNewsShowBroadcastMaterial(1), "current news at 3")
+		assertNull(plan.GetObject(TVTBroadcastMaterialType.NEWSSHOW, 6, 3), "no news show produced at 3")
+	End Method
+
+	Method TestMalfunctionChainResetsAt18() { test }
+		SetClassic()
+		'consecutive outages inside the window chain up
+		Local bc:TBroadcast = BroadcastProgrammeAt(5, 23)
+		assertEqualsI(1, bc.Attractions[0].Malfunction, "outage at 23")
+		bc = BroadcastProgrammeAt(6, 0)
+		assertEqualsI(2, bc.Attractions[0].Malfunction, "outage at 0 follows 23")
+
+		'broadcast pause
+		For Local hour:Int = 1 To 17
+			RunHour(6, hour)
+		Next
+
+		'the chain starts fresh with the first broadcast hour
+		bc = BroadcastProgrammeAt(6, 18)
+		Local fresh:TAudienceAttraction = TBroadcast.CalculateMalfunction(Null)
+		assertEqualsI(fresh.Malfunction, bc.Attractions[0].Malfunction, "outage at 18")
+		assertEqualsF(fresh.QualityOverTimeEffectMod, bc.Attractions[0].QualityOverTimeEffectMod, 0.0001, "no malus from the night")
+		assertNull(bc.Attractions[0].AudienceFlowBonus, "no audience flow from the night")
+	End Method
+
+	Method Test24hOutageUnchanged() { test }
+		RunHour(5, 3, True)
+		Local stat:TDailyBroadcastStatistic = GetDailyBroadcastStatistic(5, False)
+		assertNotNull(stat, "statistic")
+		assertNotNull(stat.GetAudienceResult(1, 3), "programme outage stored at 3")
+		assertEqualsI(1, boss.registeredProgrammeMalfunctions, "programme malfunctions")
+
+		'outage chain continues from hour to hour
+		Local bc4:TBroadcast = BroadcastProgrammeAt(5, 4)
+		Local bc5:TBroadcast = BroadcastProgrammeAt(5, 5)
+		assertTrue(bc4.Attractions[0].Malfunction > 1, "outage at 4 follows 3")
+		assertEqualsI(bc4.Attractions[0].Malfunction + 1, bc5.Attractions[0].Malfunction, "outage at 5 follows 4")
+	End Method
+End Type

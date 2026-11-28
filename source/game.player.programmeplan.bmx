@@ -498,6 +498,14 @@ Type TPlayerProgrammePlan {_exposeToLua="selected"}
 	End Method
 
 
+	'returns whether the given hour is a broadcast pause (classic mode:
+	'outside of the broadcast window). Nothing is broadcasted then: no
+	'audience, no outage, no image change, no statistics.
+	Function IsBroadcastPauseHour:Int(hour:Int)
+		Return Not GameRules.IsBroadcastHour(hour)
+	End Function
+
+
 	'returns whether the slot can be used or is already in the past...
 	Function IsUseableTimeSlot:Int(slotType:Int=0, day:Int=-1, hour:Int=-1, currentDay:Int=-1, currentHour:Int=-1, currentMinute:Int=-1)
 		FixDayHour(day, hour)
@@ -1811,6 +1819,14 @@ endrem
 	Method LogInCurrentBroadcast:TBroadcastMaterial(day:Int, hour:Int, minute:Int)
 		Local obj:TBroadcastMaterial = Null
 
+		'broadcast pause: nothing goes on air (and nothing stays on air)
+		If IsBroadcastPauseHour(hour)
+			GetBroadcastManager().SetCurrentBroadcastMaterial(owner, Null, TVTBroadcastMaterialType.NEWSSHOW)
+			GetBroadcastManager().SetCurrentBroadcastMaterial(owner, Null, TVTBroadcastMaterialType.PROGRAMME)
+			GetBroadcastManager().SetCurrentBroadcastMaterial(owner, Null, TVTBroadcastMaterialType.ADVERTISEMENT)
+			Return Null
+		EndIf
+
 		'=== BEGIN OF NEWSSHOW ===
 		If minute = 0
 			obj = GetNewsShow()
@@ -1849,6 +1865,12 @@ endrem
 
 	'STEP 2/3: calculate audience (for all players at once)
 	Function CalculateCurrentBroadcastAudience:Int(day:Int, hour:Int, minute:Int)
+		'broadcast pause: no audience, no outage, no image change
+		If IsBroadcastPauseHour(hour)
+			GetBroadcastManager().ResetAudienceResults()
+			Return False
+		EndIf
+
 		'=== BEGIN OF NEWSSHOW ===
 		If minute = 0
 			'calculate audience
@@ -1870,6 +1892,9 @@ endrem
 	'STEP 3/3: inform broadcasts
 	Method InformCurrentBroadcast:Int(day:Int, hour:Int, minute:Int)
 		Local obj:TBroadcastMaterial = Null
+
+		'broadcast pause: no statistics, no (outage) events for the boss
+		If IsBroadcastPauseHour(hour) Then Return False
 
 		'=== BEGIN OF NEWSSHOW ===
 		If minute = 0

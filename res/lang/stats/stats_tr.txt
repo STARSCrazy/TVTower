@@ -27,6 +27,7 @@
 
 STATISTICS_NOT_AVAILABLE    = İstatistik hazır değil
 BROADCASTING_OUTAGE         = Yayın Kesintisi !!
+BROADCAST_PAUSE             = Off air
 ADVERTISMENT                = Reklam
 BLOCK                       = blok
 BLOCKS                      = blok

@@ -27,6 +27,7 @@ TARGET_GROUPS   = Grupos objetivo
 
 STATISTICS_NOT_AVAILABLE    = estadísticas no disponibles
 BROADCASTING_OUTAGE         = Difusión interrumpida!!
+BROADCAST_PAUSE             = Off air
 ADVERTISMENT                = Anuncio
 BLOCK                       = bloque
 BLOCKS                      = bloques
