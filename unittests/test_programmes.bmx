@@ -47,7 +47,8 @@
 		
 		'=== Refresh der Topicality ===
 		
-		assertEqualsF(1.5, progDataCollection.refreshFactor, 0.0005)
+		'TODO(classic-mode): outdated, see commit - refreshFactor does not exist anymore
+		'assertEqualsF(1.5, progDataCollection.refreshFactor, 0.0005)
 		assertEqualsF(1, programme.data.GetGenreRefreshModifier(), 0.0005)
 		assertEqualsF(1, programme.data.GetRefreshModifier(), 0.0005)			
 		GetProgrammeDataCollection().RefreshTopicalities()		
@@ -75,15 +76,15 @@
 		assertEqualsF(1.0, programme.data.GetMaxTopicality(), 0.006)		
 		
 		programme = TTestKit.CrProgrammeSmall("abc", 1, TVTProgrammeLicenceType.SINGLE, 0.5)
-		programme.licence.data.SetTimesAired(1, 1)
+		programme.licence.data.SetTimesBroadcasted(1, 1)
 		assertEqualsF(0.96, programme.data.GetMaxTopicality(), 0.006)			
 
 		programme = TTestKit.CrProgrammeSmall("abc", 1, TVTProgrammeLicenceType.SINGLE, 0.5)
-		programme.licence.data.SetTimesAired(2, 1)
+		programme.licence.data.SetTimesBroadcasted(2, 1)
 		assertEqualsF(0.92, programme.data.GetMaxTopicality(), 0.006)			
 		
 		programme = TTestKit.CrProgrammeSmall("abc", 1, TVTProgrammeLicenceType.SINGLE, 0.5)
-		programme.licence.data.SetTimesAired(100, 1)
+		programme.licence.data.SetTimesBroadcasted(100, 1)
 		assertEqualsF(0.6, programme.data.GetMaxTopicality(), 0.006)					
 	End Method
 	
@@ -139,7 +140,7 @@
 		End Try			
 		
 		programme.owner = 1	
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.625), programme.GetAudienceAttraction(0, 1, Null, Null))
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.625), programme.GetAudienceAttraction(0, 1, Null, Null))
 
 		'Trailer: TODO
 		
@@ -150,64 +151,64 @@
 		Local genreDef:TMovieGenreDefinition = TTestKit.CrMovieGenreDefinition()
 		Local programme:TProgramme = TTestKit.CrProgramme("abc", 1, TVTProgrammeLicenceType.SINGLE, 0.5, genreDef)		
 		
-		genreDef.Popularity.Popularity = +25
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.75), programme.GetAudienceAttraction(0, 1, Null, Null))
+		genreDef._popularity.Popularity = +25
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.75), programme.GetAudienceAttraction(0, 1, Null, Null))
 		
-		genreDef.Popularity.Popularity = -25
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.50), programme.GetAudienceAttraction(0, 1, Null, Null))
+		genreDef._popularity.Popularity = -25
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.50), programme.GetAudienceAttraction(0, 1, Null, Null))
 		
-		genreDef.Popularity.Popularity = +250 'Eigentliches maximum 50
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.875), programme.GetAudienceAttraction(0, 1, Null, Null))
+		genreDef._popularity.Popularity = +250 'Eigentliches maximum 50
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.875), programme.GetAudienceAttraction(0, 1, Null, Null))
 		
-		genreDef.Popularity.Popularity = -250 'Eigentliches minimum 50
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.375), programme.GetAudienceAttraction(0, 1, Null, Null))		
+		genreDef._popularity.Popularity = -250 'Eigentliches minimum 50
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.375), programme.GetAudienceAttraction(0, 1, Null, Null))		
 	End Method
 	
 	Method GetAudienceAttraction_AudienceAttraction() { test }
 		Local genreDef:TMovieGenreDefinition = TTestKit.CrMovieGenreDefinition()
 		Local programme:TProgramme = TTestKit.CrProgramme("abc", 1, TVTProgrammeLicenceType.SINGLE, 0.5, genreDef)
 		
-		genreDef.Popularity.Popularity = 0
-		genreDef.AudienceAttraction = TAudience.CreateAndInitValue(0)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.50), programme.GetAudienceAttraction(0, 1, Null, Null), "x1")
+		genreDef._popularity.Popularity = 0
+		genreDef.AudienceAttraction = TTestKit.CrAudienceValue(0)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.50), programme.GetAudienceAttraction(0, 1, Null, Null), "x1")
 		
-		genreDef.AudienceAttraction = TAudience.CreateAndInitValue(1)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.75), programme.GetAudienceAttraction(0, 1, Null, Null), "x2")
+		genreDef.AudienceAttraction = TTestKit.CrAudienceValue(1)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.75), programme.GetAudienceAttraction(0, 1, Null, Null), "x2")
 
-		genreDef.AudienceAttraction = TAudience.CreateAndInitValue(2)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.80), programme.GetAudienceAttraction(0, 1, Null, Null), "x3")
+		genreDef.AudienceAttraction = TTestKit.CrAudienceValue(2)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.80), programme.GetAudienceAttraction(0, 1, Null, Null), "x3")
 		
-		genreDef.AudienceAttraction = TAudience.CreateAndInit(0, 0.1, 0.3, 0.4, 0.5, 0.6, 0.7, 0.9, 1) 
-		Local expected:TAudience = TAudience.CreateAndInit(0.5, 0.525, 0.575, 0.6, 0.625, 0.65, 0.675, 0.725, 0.75) 
+		genreDef.AudienceAttraction = TTestKit.CrAudienceBoth(0, 0.1, 0.3, 0.4, 0.5, 0.6, 0.7) 
+		Local expected:TAudience = TTestKit.CrAudienceBoth(0.5, 0.525, 0.575, 0.6, 0.625, 0.65, 0.675) 
 		TestAssert.assertEqualsAud(expected, programme.GetAudienceAttraction(0, 1, Null, Null))		
 		
 		'Popularity & AudienceAttraction
 		
-		genreDef.Popularity.Popularity = +250 'Eigentliches maximum 50
-		genreDef.AudienceAttraction = TAudience.CreateAndInitValue(2)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(1.0), programme.GetAudienceAttraction(0, 1, Null, Null))		
+		genreDef._popularity.Popularity = +250 'Eigentliches maximum 50
+		genreDef.AudienceAttraction = TTestKit.CrAudienceValue(2)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(1.0), programme.GetAudienceAttraction(0, 1, Null, Null))		
 	End Method
 	
 	Method GetAudienceAttraction_PublicImage() { test }
 		Local genreDef:TMovieGenreDefinition = TTestKit.CrMovieGenreDefinition()
 		Local programme:TProgramme = TTestKit.CrProgramme("abc", 1, TVTProgrammeLicenceType.SINGLE, 0.5, genreDef)
 		
-		genreDef.Popularity.Popularity = 0
-		genreDef.AudienceAttraction = TAudience.CreateAndInitValue(0.5)		
+		genreDef._popularity.Popularity = 0
+		genreDef.AudienceAttraction = TTestKit.CrAudienceValue(0.5)		
 		
 		Local publicImage:TPublicImage = GetPublicImageCollection().Get(TestPlayer.playerID)
 		
-		publicImage.ImageValues = TAudience.CreateAndInitValue(0)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.625), programme.GetAudienceAttraction(0, 1, Null, Null))
+		publicImage.ImageValues = TTestKit.CrAudienceValue(0)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.625), programme.GetAudienceAttraction(0, 1, Null, Null))
 		
-		publicImage.ImageValues = TAudience.CreateAndInitValue(100)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.8), programme.GetAudienceAttraction(0, 1, Null, Null))
+		publicImage.ImageValues = TTestKit.CrAudienceValue(100)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.8), programme.GetAudienceAttraction(0, 1, Null, Null))
 		
-		publicImage.ImageValues = TAudience.CreateAndInitValue(150)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.8), programme.GetAudienceAttraction(0, 1, Null, Null))
+		publicImage.ImageValues = TTestKit.CrAudienceValue(150)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.8), programme.GetAudienceAttraction(0, 1, Null, Null))
 		
-		publicImage.ImageValues = TAudience.CreateAndInitValue(-50)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.5375), programme.GetAudienceAttraction(0, 1, Null, Null))
+		publicImage.ImageValues = TTestKit.CrAudienceValue(-50)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.5375), programme.GetAudienceAttraction(0, 1, Null, Null))
 	End Method
 	
 	Method GetAudienceAttraction_QualityOverTimeEffectMod() { test }
@@ -215,32 +216,32 @@
 		Local programme:TProgramme = TTestKit.CrProgramme("abc", 1, TVTProgrammeLicenceType.SINGLE, 0.5, genreDef)
 		
 		Local publicImage:TPublicImage = GetPublicImageCollection().Get(TestPlayer.playerID)
-		publicImage.ImageValues = TAudience.CreateAndInitValue(100)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.8), programme.GetAudienceAttraction(0, 2, Null, Null))
+		publicImage.ImageValues = TTestKit.CrAudienceValue(100)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.8), programme.GetAudienceAttraction(0, 2, Null, Null))
 		
 		programme = TTestKit.CrProgramme("abc", 1, TVTProgrammeLicenceType.SINGLE, 0.25, genreDef)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.4), programme.GetAudienceAttraction(0, 1, Null, Null))
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.4), programme.GetAudienceAttraction(4, 1, Null, Null))
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.4), programme.GetAudienceAttraction(8, 1, Null, Null))
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.4), programme.GetAudienceAttraction(12, 1, Null, Null))
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.4), programme.GetAudienceAttraction(16, 1, Null, Null))
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.4), programme.GetAudienceAttraction(20, 1, Null, Null))
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.4), programme.GetAudienceAttraction(0, 1, Null, Null))
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.4), programme.GetAudienceAttraction(4, 1, Null, Null))
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.4), programme.GetAudienceAttraction(8, 1, Null, Null))
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.4), programme.GetAudienceAttraction(12, 1, Null, Null))
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.4), programme.GetAudienceAttraction(16, 1, Null, Null))
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.4), programme.GetAudienceAttraction(20, 1, Null, Null))
 		
 		programme = TTestKit.CrProgramme("abc", 1, TVTProgrammeLicenceType.SINGLE, 0.75, genreDef)		
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(1.0), programme.GetAudienceAttraction(0, 1, Null, Null))
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(1.0), programme.GetAudienceAttraction(4, 1, Null, Null))
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(1.0), programme.GetAudienceAttraction(8, 1, Null, Null))
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(1.0), programme.GetAudienceAttraction(12, 1, Null, Null))
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(1.0), programme.GetAudienceAttraction(16, 1, Null, Null))
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(1.0), programme.GetAudienceAttraction(20, 1, Null, Null))		
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(1.0), programme.GetAudienceAttraction(0, 1, Null, Null))
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(1.0), programme.GetAudienceAttraction(4, 1, Null, Null))
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(1.0), programme.GetAudienceAttraction(8, 1, Null, Null))
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(1.0), programme.GetAudienceAttraction(12, 1, Null, Null))
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(1.0), programme.GetAudienceAttraction(16, 1, Null, Null))
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(1.0), programme.GetAudienceAttraction(20, 1, Null, Null))		
 		
 		programme = TTestKit.CrProgramme("abc", 1, TVTProgrammeLicenceType.SINGLE, 1, genreDef)		
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(1.0), programme.GetAudienceAttraction(0, 1, Null, Null))
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(1.0), programme.GetAudienceAttraction(4, 1, Null, Null))
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(1.0), programme.GetAudienceAttraction(8, 1, Null, Null))
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(1.0), programme.GetAudienceAttraction(12, 1, Null, Null))
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(1.0), programme.GetAudienceAttraction(16, 1, Null, Null))
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(1.0), programme.GetAudienceAttraction(20, 1, Null, Null))		
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(1.0), programme.GetAudienceAttraction(0, 1, Null, Null))
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(1.0), programme.GetAudienceAttraction(4, 1, Null, Null))
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(1.0), programme.GetAudienceAttraction(8, 1, Null, Null))
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(1.0), programme.GetAudienceAttraction(12, 1, Null, Null))
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(1.0), programme.GetAudienceAttraction(16, 1, Null, Null))
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(1.0), programme.GetAudienceAttraction(20, 1, Null, Null))		
 	End Method		
 	
 	Method GetAudienceAttraction_Sequence() { test }
@@ -248,25 +249,25 @@
 		Local programme:TProgramme = TTestKit.CrProgramme("abc", 1, TVTProgrammeLicenceType.SINGLE, 0.5, genreDef)		
 		
 		programme = TTestKit.CrProgramme("abc", 1, TVTProgrammeLicenceType.SINGLE, 1, genreDef)		
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(1), programme.GetAudienceAttraction(0, 1, Null, Null, True))		
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(1), programme.GetAudienceAttraction(0, 1, Null, Null, True))		
 		
 		Local newsAttraction:TAudienceAttraction = new TAudienceAttraction
-		newsAttraction.FinalAttraction = TAudience.CreateAndInitValue(1)		
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(1), programme.GetAudienceAttraction(0, 1, Null, newsAttraction, True))			
+		newsAttraction.FinalAttraction = TTestKit.CrAudienceValue(1)		
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(1), programme.GetAudienceAttraction(0, 1, Null, newsAttraction, True))			
 		
-		newsAttraction.FinalAttraction = TAudience.CreateAndInitValue(0.5)		
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(1), programme.GetAudienceAttraction(0, 1, Null, newsAttraction, True))		
+		newsAttraction.FinalAttraction = TTestKit.CrAudienceValue(0.5)		
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(1), programme.GetAudienceAttraction(0, 1, Null, newsAttraction, True))		
 						
 		
 		
 		programme = TTestKit.CrProgramme("abc", 1, TVTProgrammeLicenceType.SINGLE, 0.5, genreDef)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.4867), programme.GetAudienceAttraction(0, 1, Null, Null, True))
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.4867), programme.GetAudienceAttraction(0, 1, Null, Null, True))
 		
-		newsAttraction.FinalAttraction = TAudience.CreateAndInitValue(1)		
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.76057), programme.GetAudienceAttraction(0, 1, Null, newsAttraction, True))	
+		newsAttraction.FinalAttraction = TTestKit.CrAudienceValue(1)		
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.76057), programme.GetAudienceAttraction(0, 1, Null, newsAttraction, True))	
 		
-		newsAttraction.FinalAttraction = TAudience.CreateAndInitValue(0.5)		
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.59734), programme.GetAudienceAttraction(0, 1, Null, newsAttraction, True))							
+		newsAttraction.FinalAttraction = TTestKit.CrAudienceValue(0.5)		
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.59734), programme.GetAudienceAttraction(0, 1, Null, newsAttraction, True))							
 	End Method
 	
 	Method GetAudienceAttraction_SequenceAndFlow() { test }
@@ -278,8 +279,8 @@
 		Local lastMovieGenreDef:TMovieGenreDefinition = TTestKit.CrMovieGenreDefinition()
 		Local lastMovie:TProgramme = TTestKit.CrProgramme("abc", 1, TVTProgrammeLicenceType.SINGLE, 0.5, lastMovieGenreDef)		
 		Local lastMovieAttr:TAudienceAttraction = lastMovie.GetAudienceAttraction(0, 1, Null, Null)
-		newsAttraction.SetFixAttraction(TAudience.CreateAndInitValue(0.5))		
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.63287), programme.GetAudienceAttraction(0, 1, lastMovieAttr, newsAttraction, True))		
+		newsAttraction.SetFixAttraction(TTestKit.CrAudienceValue(0.5))		
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.63287), programme.GetAudienceAttraction(0, 1, lastMovieAttr, newsAttraction, True))		
 
 		
 		'lastMovie = TTestKit.CrProgramme("abc", 1, TVTProgrammeLicenceType.SINGLE, 0.5, lastMovieGenreDef)		
@@ -288,36 +289,36 @@
 		'Vorgängersendung 0.5 -> Nachrichten 0.5 -> Folgende Sendung 1.0
 
 		'Perfekter AudienceFlow 0.5 -> 1 -> 0.5		
-		newsAttraction.SetFixAttraction(TAudience.CreateAndInitValue(1))		
-		genreDef.GenreId = 1
+		newsAttraction.SetFixAttraction(TTestKit.CrAudienceValue(1))		
+		genreDef.referenceId = 1
 		'DebugStop
 		Local actual:TAudienceAttraction = programme.GetAudienceAttraction(0, 1, lastMovieAttr, newsAttraction, True)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.045625), actual.AudienceFlowBonus)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.089311), actual.SequenceEffect)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.759936), actual)		
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.045625), actual.AudienceFlowBonus)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.089311), actual.SequenceEffect)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.759936), actual)		
 
 		'Guter AudienceFlow 0.5 -> 1 -> 0.5
-		genreDef.GenreId = 2
+		genreDef.referenceId = 2
 		lastMovieGenreDef.GoodFollower.AddLast("2")
 		actual = programme.GetAudienceAttraction(0, 1, lastMovieAttr, newsAttraction, True)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.03193), actual.AudienceFlowBonus)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.09302), actual.SequenceEffect)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.74996), actual)					
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.03193), actual.AudienceFlowBonus)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.09302), actual.SequenceEffect)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.74996), actual)					
 				
 		'Normaler AudienceFlow 0.5 -> 1 -> 0.5 
-		genreDef.GenreId = 3
+		genreDef.referenceId = 3
 		actual = programme.GetAudienceAttraction(0, 1, lastMovieAttr, newsAttraction, True)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.01596), actual.AudienceFlowBonus)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.09735), actual.SequenceEffect)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.73832), actual)	
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.01596), actual.AudienceFlowBonus)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.09735), actual.SequenceEffect)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.73832), actual)	
 		
 		'Schlechter AudienceFlow 0.5 -> 1 -> 0.5
-		genreDef.GenreId = 4
+		genreDef.referenceId = 4
 		lastMovieGenreDef.BadFollower.AddLast("4")				
 		actual = programme.GetAudienceAttraction(0, 1, lastMovieAttr, newsAttraction, True)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.00456), actual.AudienceFlowBonus)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.10044), actual.SequenceEffect)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.73000), actual)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.00456), actual.AudienceFlowBonus)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.10044), actual.SequenceEffect)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.73000), actual)
 
 
 		lastMovie = TTestKit.CrProgramme("abc", 1, TVTProgrammeLicenceType.SINGLE, 1, lastMovieGenreDef)		
@@ -325,61 +326,61 @@
 				
 		
 		'Perfekter AudienceFlow 1 -> 1 -> 0.5
-		genreDef.GenreId = 1
+		genreDef.referenceId = 1
 		actual = programme.GetAudienceAttraction(0, 1, lastMovieAttr, newsAttraction, True)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.25664), actual.AudienceFlowBonus)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.03209), actual.SequenceEffect)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.91373), actual)	
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.25664), actual.AudienceFlowBonus)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.03209), actual.SequenceEffect)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.91373), actual)	
 
 		'Guter AudienceFlow 1 -> 1 -> 0.5
-		genreDef.GenreId = 2
+		genreDef.referenceId = 2
 		lastMovieGenreDef.GoodFollower.AddLast("2")
 		actual = programme.GetAudienceAttraction(0, 1, lastMovieAttr, newsAttraction, True)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.17965), actual.AudienceFlowBonus)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.05297), actual.SequenceEffect)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.85762), actual)					
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.17965), actual.AudienceFlowBonus)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.05297), actual.SequenceEffect)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.85762), actual)					
 				
 		'Normaler AudienceFlow 1 -> 1 -> 0.5
-		genreDef.GenreId = 3
+		genreDef.referenceId = 3
 		actual = programme.GetAudienceAttraction(0, 1, lastMovieAttr, newsAttraction, True)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.08982), actual.AudienceFlowBonus)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.07732), actual.SequenceEffect)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.79215), actual)	
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.08982), actual.AudienceFlowBonus)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.07732), actual.SequenceEffect)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.79215), actual)	
 		
 		'Schlechter AudienceFlow 1 -> 1 -> 0.5
-		genreDef.GenreId = 4
+		genreDef.referenceId = 4
 		lastMovieGenreDef.BadFollower.AddLast("4")				
 		actual = programme.GetAudienceAttraction(0, 1, lastMovieAttr, newsAttraction, True)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.02566), actual.AudienceFlowBonus)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.09472), actual.SequenceEffect)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.74538), actual)		
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.02566), actual.AudienceFlowBonus)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.09472), actual.SequenceEffect)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.74538), actual)		
 		
 		
 		
 		'Perfekter AudienceFlow 1 -> 1 -> 0.5 , ABER scheiß News
-		newsAttraction.SetFixAttraction(TAudience.CreateAndInitValue(0.2))
-		genreDef.GenreId = 1
+		newsAttraction.SetFixAttraction(TTestKit.CrAudienceValue(0.2))
+		genreDef.referenceId = 1
 		actual = programme.GetAudienceAttraction(0, 1, lastMovieAttr, newsAttraction, True)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.04562), actual.AudienceFlowBonus)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(-0.10414), actual.SequenceEffect)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.56649), actual)	
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.04562), actual.AudienceFlowBonus)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(-0.10414), actual.SequenceEffect)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.56649), actual)	
 		
 		'Schlechter AudienceFlow 1 -> 1 -> 0.5  UND scheiß News
-		genreDef.GenreId = 4
+		genreDef.referenceId = 4
 		lastMovieGenreDef.BadFollower.AddLast("4")				
 		actual = programme.GetAudienceAttraction(0, 1, lastMovieAttr, newsAttraction, True)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.00456), actual.AudienceFlowBonus)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(-0.09505), actual.SequenceEffect)
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.53451), actual)	
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.00456), actual.AudienceFlowBonus)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(-0.09505), actual.SequenceEffect)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.53451), actual)	
 		
-		newsAttraction.SetFixAttraction(TAudience.CreateAndInitValue(1))
+		newsAttraction.SetFixAttraction(TTestKit.CrAudienceValue(1))
 	
 		'Sequence - AudienceFlow - Steigend		
 	End Method
 	
 	Method GetAudienceFlowMod() { test }
 		Local newsAttraction:TAudienceAttraction = new TAudienceAttraction
-		newsAttraction.SetFixAttraction(TAudience.CreateAndInitValue(1))
+		newsAttraction.SetFixAttraction(TTestKit.CrAudienceValue(1))
 		
 		Local lastMovieGenreDef:TMovieGenreDefinition = TTestKit.CrMovieGenreDefinition()
 		Local lastMovie:TProgramme = TTestKit.CrProgramme("abc", 1, TVTProgrammeLicenceType.SINGLE, 1, lastMovieGenreDef)		
@@ -392,23 +393,23 @@
 		Local programmeAttr:TAudienceAttraction = programme.GetAudienceAttraction(0, 1, Null, Null)		
 		
 		'Perfekter Match
-		genreDef.GenreId = 1
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(1), lastMovieGenreDef.GetAudienceFlowMod(genreDef), "p1")
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.25664), TProgramme.GetAudienceFlowBonusIntern(lastMovieAttr, programmeAttr, newsAttraction), "p1")
+		genreDef.referenceId = 1
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(1), New TAudience(lastMovieGenreDef.GetAudienceFlowMod(genreDef)), "p1")
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.25664), TProgramme.GetAudienceFlowBonusIntern(lastMovieAttr, programmeAttr, newsAttraction), "p1")
 				
 		'Guter Follower		
-		genreDef.GenreId = 2
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.7), lastMovieGenreDef.GetAudienceFlowMod(genreDef), "p1")
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.17965), TProgramme.GetAudienceFlowBonusIntern(lastMovieAttr, programmeAttr, newsAttraction ), "g1")
+		genreDef.referenceId = 2
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.7), New TAudience(lastMovieGenreDef.GetAudienceFlowMod(genreDef)), "p1")
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.17965), TProgramme.GetAudienceFlowBonusIntern(lastMovieAttr, programmeAttr, newsAttraction ), "g1")
 		
 		'Normaler Follower	
-		genreDef.GenreId = 3
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.35), lastMovieGenreDef.GetAudienceFlowMod(genreDef), "p1")	
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.08982), TProgramme.GetAudienceFlowBonusIntern(lastMovieAttr, programmeAttr, newsAttraction ), "n1")
+		genreDef.referenceId = 3
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.35), New TAudience(lastMovieGenreDef.GetAudienceFlowMod(genreDef)), "p1")	
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.08982), TProgramme.GetAudienceFlowBonusIntern(lastMovieAttr, programmeAttr, newsAttraction ), "n1")
 		
 		'Schlechter Follower
-		genreDef.GenreId = 4		
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.1), lastMovieGenreDef.GetAudienceFlowMod(genreDef), "p1")
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0.02566), TProgramme.GetAudienceFlowBonusIntern(lastMovieAttr, programmeAttr, newsAttraction), "b1")
+		genreDef.referenceId = 4		
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.1), New TAudience(lastMovieGenreDef.GetAudienceFlowMod(genreDef)), "p1")
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0.02566), TProgramme.GetAudienceFlowBonusIntern(lastMovieAttr, programmeAttr, newsAttraction), "b1")
 	End Method
 End Type

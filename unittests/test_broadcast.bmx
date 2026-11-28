@@ -28,7 +28,7 @@
 		BroadcastManager.BroadcastProgramme(1, 1, 0, bc)
     	Local audienceResult:TAudienceResult = BroadcastManager.GetAudienceResult(1)
 		
-		TestAssert.assertEqualsAud(TAudience.CreateAndInit(450, 4000, 8400, 28350, 6750, 2700, 27300, 39443, 38507), audienceResult.Audience)
+		TestAssert.assertAudienceTotals([Float(450), 4000, 8400, 28350, 6750, 2700, 27300, 39443, 38507], audienceResult.Audience)
     End Method	
 	
     Method TestSetBroadcastMalfunction() { test }
@@ -47,12 +47,12 @@
 		BroadcastManager.BroadcastProgramme(1, 1, 0, bc)
     	Local audienceResult:TAudienceResult = BroadcastManager.GetAudienceResult(1)
 		
-		TestAssert.assertEqualsAud(TAudience.CreateAndInit(450, 4000, 8400, 28350, 6750, 2700, 27300, 39443, 38507), audienceResult.Audience)
+		TestAssert.assertAudienceTotals([Float(450), 4000, 8400, 28350, 6750, 2700, 27300, 39443, 38507], audienceResult.Audience)
 		
 		BroadcastManager.SetBroadcastMalfunction(1)
 		audienceResult = BroadcastManager.GetAudienceResult(1)
 		
-		TestAssert.assertEqualsAud(TAudience.CreateAndInitValue(0), audienceResult.Audience)
+		TestAssert.assertEqualsAud(TTestKit.CrAudienceValue(0), audienceResult.Audience)
     End Method
 
 End Type
