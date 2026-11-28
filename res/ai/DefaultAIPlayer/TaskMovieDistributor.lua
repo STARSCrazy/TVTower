@@ -385,6 +385,9 @@ end
 -- per block of the weakest licence needed to cover the class (the one a
 -- bought licence would replace); if the class is not covered,
 -- UNCOVERED_SHARE of the best own licence for it (0 without any).
+-- Also sets longAlternative (average covering licence, used after the
+-- plan days), coveredBy (licence IDs covering the class) and
+-- nextAlternative (what fills in when a covering licence is sold).
 -- own: own candidates (GetOwnCandidates), usedIDs: licence IDs taken
 function TaskMovieDistributor:SetSlotAlternatives(env, classes, own, usedIDs)
 	local player = getPlayer()
@@ -412,14 +415,34 @@ function TaskMovieDistributor:SetSlotAlternatives(env, classes, own, usedIDs)
 		table.sort(rated, function(a, b) return a.value > b.value end)
 
 		local covered = 0
-		for _, entry in ipairs(rated) do
-			if covered >= need then break end
+		local coverSum, coverCount = 0, 0
+		local nextIndex = nil
+		class.coveredBy = {}
+		for i, entry in ipairs(rated) do
+			if covered >= need then nextIndex = i; break end
 			usedIDs[entry.luaLicence.Id] = true
+			class.coveredBy[entry.luaLicence.Id] = true
 			covered = covered + math.max(1, entry.luaLicence.blocks)
+			coverSum = coverSum + entry.value
+			coverCount = coverCount + 1
 			if covered >= need then class.alternative = math.max(0, entry.value) end
 		end
-		if covered < need and #rated > 0 then
-			class.alternative = math.max(0, UNCOVERED_SHARE * rated[1].value)
+		local uncovered = 0
+		if #rated > 0 then uncovered = math.max(0, UNCOVERED_SHARE * rated[1].value) end
+		if covered < need then class.alternative = uncovered end
+		-- beyond the plan days the own licences rotate (they recover between
+		-- broadcasts): a new licence replaces an average covering one, not
+		-- the weakest
+		if covered >= need and coverCount > 0 then
+			class.longAlternative = math.max(class.alternative, coverSum / coverCount)
+		else
+			class.longAlternative = class.alternative
+		end
+		-- what steps in when a covering licence is sold (see SellWorth)
+		if nextIndex ~= nil then
+			class.nextAlternative = math.max(0, rated[nextIndex].value)
+		else
+			class.nextAlternative = uncovered
 		end
 	end
 end
@@ -527,6 +550,16 @@ function TaskMovieDistributor:AppraiseLicence(licence, maxPrice, maxPricePerBloc
 	}
 	licenceWorths[id] = entry
 	return entry
+end
+
+
+-- AppraiseLicence with the price limits of the licence type
+-- (JobAppraiseMovies:AdjustMovieNiveau)
+function TaskMovieDistributor:AppraiseWithLimits(licence)
+	local appraise = self.AppraiseMovies
+	local limit = appraise.MovieMaxPrice
+	if licence:isSingle() ~= 1 then limit = appraise.SeriesMaxPrice end
+	return self:AppraiseLicence(licence, limit, appraise.MaxPricePerBlock)
 end
 
 
@@ -1012,7 +1045,7 @@ local function sortedByWorth(list)
 		if licence ~= nil then table.insert(sorted, licence) end
 	end
 	local function worth(licence)
-		local entry = licenceWorths[licence:GetId()]
+		local entry = licenceWorths[licence:GetId()] or earlierWorths[licence:GetId()]
 		return (entry and entry.worth) or -1e12
 	end
 	table.sort(sorted, function(a, b) return worth(a) > worth(b) end)
@@ -1071,10 +1104,7 @@ function JobBuyMovies:Tick()
 		-- worth buying before is not worth it now either
 		local stillCandidate = entry == nil or not entry.rated or AIEvaluate.IsWorthBuying(entry.worth, entry.gross - entry.worth)
 		if stillCandidate then
-			local appraise = self.Task.AppraiseMovies
-			local limit = appraise.MovieMaxPrice
-			if v:isSingle() ~= 1 then limit = appraise.SeriesMaxPrice end
-			entry = self.Task:AppraiseLicence(v, limit, appraise.MaxPricePerBlock)
+			entry = self.Task:AppraiseWithLimits(v)
 		end
 		if (self:shouldBuyMovie(v) == 1) then
 			local doBuy = 1
@@ -1150,7 +1180,9 @@ function JobBidAuctions:Tick()
 
 	for _, v in ipairs(auctionCandidates) do
 		local id = v:GetId()
-		local entry = licenceWorths[id]
+		-- rated again if a purchase of this visit changed the coverage
+		-- (the ratings are dropped then, see GetBuyEnv)
+		local entry = self.Task:AppraiseWithLimits(v)
 		local auctionIndex = TVT.md_getAuctionProgrammeLicenceBlockIndex(id)
 		if entry ~= nil and auctionIndex >= 0 then
 			local nextBid = TVT.md_GetAuctionProgrammeLicenceNextBid(auctionIndex)

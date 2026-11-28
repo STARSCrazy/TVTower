@@ -45,7 +45,8 @@
 --   genreOf(licence) (optional)         genre for the personality weight
 --   targetGroupsOf(licence) (optional)  list of target groups (weights)
 --   sellPrice(licence)                  money a sale brings now
---   keepHours                           hours a kept licence is valued at
+--   slotClasses[i].longAlternative/coveredBy/nextAlternative (optional)
+--                                       see TaskMovieDistributor:SetSlotAlternatives
 
 _G["AIEvaluate"] = {}
 
@@ -291,10 +292,8 @@ end
 -- 0.8: the AI hoarded licences (136 at day 27) and lost reach and share.
 AIEvaluate.RESALE_SHARE = 0.5
 -- share of today's sell price an own licence still brings when sold
--- later: its topicality (and so its price) recovers between broadcasts,
--- so keeping costs little. Benches: 0.8 here sold too many films that
--- still filled slots (shares dropped).
-AIEvaluate.KEEP_RESALE_SHARE = 0.95
+-- later (ageing, tied-up money); keeping must gain more than the rest
+AIEvaluate.KEEP_RESALE_SHARE = 0.8
 -- days between two broadcasts of the same licence/episode (topicality
 -- needs that long to recover)
 AIEvaluate.RERUN_DAYS = 4
@@ -448,6 +447,23 @@ function AIEvaluate.LicenceGrossValue(env, licence, personality, skill)
 	if live ~= nil then firstDay = math.max(0, live.day - today) end
 	local limit = env.broadcastLimit and env.broadcastLimit(licence)
 
+	-- what a broadcast on that day replaces in the class: within the plan
+	-- days the weakest covering licence; later the average covering one
+	-- (own licences rotate and recover). When rating an own licence for
+	-- keeping (env.keepLicenceId), a class it covers falls back to what
+	-- steps in without it.
+	local keepID = env.keepLicenceId
+	local function alternativeOf(slot, day)
+		if day >= planDays then return slot.longAlternative or slot.alternative or 0 end
+		if keepID ~= nil and slot.coveredBy ~= nil and slot.coveredBy[keepID] then
+			return slot.nextAlternative or 0
+		end
+		return slot.alternative or 0
+	end
+
+	-- slot capacity: a class has "hours" slots per day; the episodes of one
+	-- series cannot all take the same class on the same day
+	local claimed = {}
 	local gain = 0
 	local used = {}
 	for _, days in ipairs(AIEvaluate.BroadcastPlan(episodes, firstDay, limit)) do
@@ -459,14 +475,16 @@ function AIEvaluate.LicenceGrossValue(env, licence, personality, skill)
 				best = { slot = live, value = value, gain = (value - (live.alternative or 0)) * blocks }
 			else
 				for i, slot in ipairs(env.slotClasses or {}) do
-					if classValues[i] ~= nil then
+					local key = i * 1000 + day
+					if classValues[i] ~= nil and (claimed[key] or 0) < (slot.hours or 1) then
 						local value = classValues[i] * ratios[k]
-						local slotGain = (value - (slot.alternative or 0)) * blocks
-						if best == nil or slotGain > best.gain then best = { slot = slot, value = value, gain = slotGain } end
+						local slotGain = (value - alternativeOf(slot, day)) * blocks
+						if best == nil or slotGain > best.gain then best = { slot = slot, value = value, gain = slotGain, key = key } end
 					end
 				end
 			end
 			if best ~= nil and best.gain > 0 then
+				if best.key ~= nil then claimed[best.key] = (claimed[best.key] or 0) + 1 end
 				gain = gain + best.gain * AIEvaluate.BroadcastWeight(day, planDays)
 				table.insert(used, { day = day, hour = best.slot.hour, value = best.value, gain = best.gain, slot = best.slot, nearTerm = day < planDays })
 			end
@@ -546,29 +564,19 @@ function AIEvaluate.ReserveSlots(used)
 end
 
 
--- keeping vs selling an own licence: its next broadcasts at the best of
--- env.keepHours (topicality path and discount as above) plus what a
--- later sale brings back, minus what selling it now brings.
--- < 0: selling pays more than keeping.
-function AIEvaluate.SellWorth(env, licence)
-	local blocks = math.max(1, env.blocks(licence) or 1)
-	local episodes = math.max(1, (env.episodes and env.episodes(licence)) or 1)
-	local best = 0
-	for _, hour in ipairs(env.keepHours or {}) do
-		local value = AIEvaluate.ProgrammeValue(env, licence, env.day, hour, nil, nil, nil)
-		if value > best then best = value end
-	end
-
-	local future = 0
-	local limit = env.broadcastLimit and env.broadcastLimit(licence)
-	for _, days in ipairs(AIEvaluate.BroadcastPlan(episodes, 0, limit)) do
-		local ratios = topicalityRatios(env, licence, days)
-		for k, day in ipairs(days) do
-			future = future + best * ratios[k] * blocks * AIEvaluate.BroadcastWeight(day, 1)
-		end
-	end
+-- keeping vs selling an own licence: the gain of its next broadcasts
+-- over what fills the slot classes without it (same model as buying,
+-- LicenceGrossValue with env.keepLicenceId), plus what a later sale
+-- brings back, minus what selling it now brings. < 0: selling pays more.
+function AIEvaluate.SellWorth(env, licence, personality, skill)
+	local keepEnv = setmetatable({
+		keepLicenceId = licence.Id,
+		price = function() return 0 end,
+		liveSlot = function() return nil end
+	}, { __index = env })
+	local gain = AIEvaluate.LicenceGrossValue(keepEnv, licence, personality, skill)
 	local sellPrice = env.sellPrice(licence)
-	return future + AIEvaluate.KEEP_RESALE_SHARE * sellPrice - sellPrice
+	return gain + AIEvaluate.KEEP_RESALE_SHARE * sellPrice - sellPrice
 end
 
 

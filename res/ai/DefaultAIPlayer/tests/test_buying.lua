@@ -7,6 +7,7 @@ LoadAIModule("AIProfile")
 LoadAIModule("AIEvaluate")
 LoadAIModule("TaskMovieDistributor")
 LoadAIModule("TaskArchive")
+LoadAIModule("TaskSchedule")
 
 local GENRE_HORROR = 12
 
@@ -55,7 +56,6 @@ local function newEnv(fields)
 		genreOf = function(licence) return licence.genre end,
 		broadcastLimit = function(licence) return licence.limit end,
 		sellPrice = function(licence) return licence.price end,
-		keepHours = {14, 20},
 		slotClasses = newClasses()
 	}
 	for k, v in pairs(fields or {}) do env[k] = v end
@@ -160,7 +160,9 @@ function Test_GapAcrossAllSlots()
 	local _, used = AIEvaluate.LicenceGrossValue(uncovered, afternoonShow, newPersonality(), newSkill())
 	LuaTest.AssertEquals(14, used[1].hour, "goes to the afternoon")
 
-	-- 24h mode: the classes cover all 24 hours
+	-- 24h mode: the classes cover all 24 hours (stubs restored below)
+	local savedRules = { IsClassicMode = TVT.Rules.IsClassicMode, IsBroadcastHour = TVT.Rules.IsBroadcastHour,
+		GetEveningHourCount = TVT.Rules.GetEveningHourCount }
 	TVT.Rules.IsClassicMode = function() return 0 end
 	local hours = 0
 	for _, class in ipairs(TaskMovieDistributor.SlotClasses()) do
@@ -179,6 +181,9 @@ function Test_GapAcrossAllSlots()
 		LuaTest.AssertEquals(17 + i, class.hour, "classic class hour")
 		LuaTest.AssertEquals(1, class.hours, "one hour per class")
 	end
+	TVT.Rules.IsClassicMode = savedRules.IsClassicMode
+	TVT.Rules.IsBroadcastHour = savedRules.IsBroadcastHour
+	TVT.Rules.GetEveningHourCount = savedRules.GetEveningHourCount
 end
 
 
@@ -299,26 +304,131 @@ end
 -- worn out (low topicality, so few viewers) and expensive: selling beats
 -- keeping; a fresh licence with viewers is kept
 function Test_SellWhenWornOut()
-	local env = newEnv()
-	local fresh = newLicence(1, { [14] = 0.1, [20] = 0.3 }, 100000, { loss = 4000 })
+	-- prime is covered by licence 1; without it a weak licence (5000)
+	-- steps in. The afternoon is covered by others.
+	local classes = newClasses({ [14] = 8000, [20] = 20000 })
+	for _, class in ipairs(classes) do
+		class.nextAlternative = class.alternative
+		class.coveredBy = {}
+		if class.hour == 20 then class.nextAlternative = 5000; class.coveredBy = { [1] = true } end
+	end
+	local env = newEnv({ slotClasses = classes })
+	local skill = newSkill()
+	local covering = newLicence(1, { [14] = 0.1, [20] = 0.3 }, 100000, { loss = 4000 })
+	local surplus = newLicence(3, { [14] = 0.1, [20] = 0.3 }, 100000, { loss = 4000 })
 	local wornOut = newLicence(2, { [14] = 0.01, [20] = 0.02 }, 100000, { loss = 1000, topicality = 0.3, maxTopicality = 0.4, timesRun = 6 })
-	local keepFresh = AIEvaluate.SellWorth(env, fresh)
-	local keepWornOut = AIEvaluate.SellWorth(env, wornOut)
-	assert(keepFresh > 0, "fresh licence is kept: " .. keepFresh)
+	local keepCovering = AIEvaluate.SellWorth(env, covering, nil, skill)
+	local keepSurplus = AIEvaluate.SellWorth(env, surplus, nil, skill)
+	local keepWornOut = AIEvaluate.SellWorth(env, wornOut, nil, skill)
+	-- the gain over what fills the slot anyway counts, not the plain value
+	assert(keepCovering > 0, "a licence covering prime is kept: " .. keepCovering)
+	assert(keepSurplus < keepCovering, "the same film as surplus is worth less: " .. keepSurplus)
+	assert(keepSurplus < 0, "a surplus licence is sold: " .. keepSurplus)
 	assert(keepWornOut < 0, "worn out licence is sold: " .. keepWornOut)
-
-	-- the best of the keep hours counts
-	local dayShow = newLicence(3, { [14] = 0.3, [20] = 0.01 }, 100000)
-	assert(AIEvaluate.SellWorth(env, dayShow) > 0, "a good daytime licence is kept")
 
 	-- among candidates the most negative is chosen
 	local job = LuaTest.NewInstance(JobSellMovies, { LogLevel = LOG_OFF })
-	local cheapWornOut = newLicence(4, { [14] = 0.01, [20] = 0.02 }, 20000, { topicality = 0.3, maxTopicality = 0.4, timesRun = 6 })
 	local movies = {
-		{ Title = "fresh", sellWorth = keepFresh },
-		{ Title = "worn", sellWorth = keepWornOut },
-		{ Title = "cheap", sellWorth = AIEvaluate.SellWorth(env, cheapWornOut) }
+		{ Title = "covering", sellWorth = keepCovering },
+		{ Title = "surplus", sellWorth = keepSurplus },
+		{ Title = "worn", sellWorth = keepWornOut }
 	}
-	LuaTest.AssertEquals("worn", job:FindLicenceToSell(movies).Title, "most negative sell worth")
+	local expected = "worn"
+	if keepSurplus < keepWornOut then expected = "surplus" end
+	LuaTest.AssertEquals(expected, job:FindLicenceToSell(movies).Title, "most negative sell worth")
 	LuaTest.AssertEquals(nil, job:FindLicenceToSell({ movies[1] }), "nothing to sell")
+
+	-- planned (or airing) and never broadcast licences are not sellable
+	LuaTest.AssertEquals(true, job:IsSellable({ timesRun = 2, planned = 0 }), "run, not planned")
+	LuaTest.AssertEquals(false, job:IsSellable({ timesRun = 2, planned = 1 }), "planned stays")
+	LuaTest.AssertEquals(false, job:IsSellable({ timesRun = 0, planned = 0 }), "never run stays")
+end
+
+
+-- a dealer purchase drops all ratings (new coverage); the auction job
+-- rates its licences again and still bids, also after being outbid
+function Test_AuctionBidsAfterDealerPurchase()
+	globalPlayer = { hour = 20 }
+	local entry = { worth = 200000, gross = 300000, perMoney = 2, maxBid = 150000, used = {}, allowed = true, rated = true }
+	local rated = 0
+	local auction = { GetId = function() return 55 end, GetTitle = function() return "auction" end }
+	local task = {
+		CurrentBudget = 1000000, CurrentBargainBudget = 1000000, blocksCount = 48,
+		MoviesAtAuctioneer = { auction },
+		PayFromBudget = function(self, money) self.CurrentBudget = self.CurrentBudget - money end,
+		AppraiseWithLimits = function(self, licence) rated = rated + 1; return entry end
+	}
+	local nextBid, highest, bids = 100000, 2, 0
+	TVT.md_getAuctionProgrammeLicenceBlockIndex = function(id) return 0 end
+	TVT.md_GetAuctionProgrammeLicenceNextBid = function(index) return nextBid end
+	TVT.md_GetAuctionProgrammeLicenceHighestBidder = function(index) return highest end
+	TVT.md_doBidAuctionProgrammeLicence = function(id) bids = bids + 1; highest = TVT.ME end
+
+	-- the dealer purchase of this visit dropped the ratings
+	TaskMovieDistributor.ForgetWorths()
+	local job = LuaTest.NewInstance(JobBidAuctions, { LogLevel = LOG_OFF, Task = task })
+	local oldRandom = math.random
+	-- late enough in the day: no waiting
+	math.random = function(m, n) return m or 0 end
+	job:Prepare({})
+	job:Tick()
+	LuaTest.AssertEquals(1, bids, "bids although the ratings were dropped")
+	assert(rated >= 1, "auction licence rated again")
+
+	-- outbid below the highest bid: bid again
+	highest = 3
+	nextBid = 140000
+	TaskMovieDistributor.OnOutbid({ GetID = function() return 55 end }, 130000)
+	job:Tick()
+	LuaTest.AssertEquals(2, bids, "bids again below the highest bid")
+
+	-- next bid above the highest bid: stop
+	highest = 3
+	nextBid = 160000
+	job:Tick()
+	math.random = oldRandom
+	LuaTest.AssertEquals(2, bids, "no bid above the highest bid")
+end
+
+
+-- a series competes with own licences for the same slots: after the plan
+-- days a new licence replaces an average own one (long alternative)
+function Test_SeriesCompetesWithOwnStock()
+	local series = newLicence(1, { [20] = 0.2 }, 200000, { episodes = 13 })
+	local free = newEnv({ slotClasses = newClasses({ [20] = 5000 }) })
+	local classes = newClasses({ [20] = 5000 })
+	for _, class in ipairs(classes) do class.longAlternative = class.alternative end
+	classes[5].longAlternative = 18000
+	local stocked = newEnv({ slotClasses = classes })
+	local grossFree = AIEvaluate.LicenceGrossValue(free, series, nil, newSkill())
+	local grossStocked = AIEvaluate.LicenceGrossValue(stocked, series, nil, newSkill())
+	assert(grossStocked < 0.5 * grossFree, "own stock ignored after the plan days: " .. grossStocked .. " vs " .. grossFree)
+
+	-- slot capacity: three episodes on the same day, prime has 2 slots
+	local oldPlan = AIEvaluate.BroadcastPlan
+	AIEvaluate.BroadcastPlan = function() return { {0}, {0}, {0} } end
+	local twoSlots = newClasses({})
+	twoSlots[5].hours = 2
+	local capacityEnv = newEnv({ slotClasses = twoSlots })
+	local ok, gross, used = pcall(AIEvaluate.LicenceGrossValue, capacityEnv, newLicence(2, { [20] = 0.2, [14] = 0.1 }, 1000), nil, newSkill())
+	AIEvaluate.BroadcastPlan = oldPlan
+	assert(ok, tostring(gross))
+	local prime = 0
+	for _, entry in ipairs(used) do if entry.hour == 20 then prime = prime + 1 end end
+	LuaTest.AssertEquals(2, prime, "prime holds two broadcasts per day")
+	LuaTest.AssertEquals(3, #used, "the third goes elsewhere")
+end
+
+
+-- the schedule airs a worn former prime film in a cheap slot rather than
+-- a fresh filler: its topicality loss (price x topicality) is small
+function Test_WornPrimeFilmBeatsFreshFiller()
+	local function engineLicence(price) return { GetPrice = function() return price end } end
+	local env = newEnv({ topicalityLoss = TaskSchedule.TopicalityLoss })
+	local wornPrime = newLicence(1, { [14] = 0.12, [20] = 0.2 }, 120000, { topicality = 0.2, maxTopicality = 0.5, licence = engineLicence(120000) })
+	local freshFiller = newLicence(2, { [14] = 0.10, [20] = 0.1 }, 40000, { topicality = 1, maxTopicality = 1, licence = engineLicence(40000) })
+	local freshPrime = newLicence(3, { [14] = 0.2, [20] = 0.5 }, 150000, { topicality = 1, maxTopicality = 1, licence = engineLicence(150000) })
+	local skill = newSkill()
+	LuaTest.AssertEquals(wornPrime, (AIEvaluate.BestForSlot(env, { freshFiller, wornPrime }, 3, 14, nil, nil, skill, math.random)), "worn film in the afternoon")
+	LuaTest.AssertEquals(freshPrime, (AIEvaluate.BestForSlot(env, { freshPrime, wornPrime }, 3, 20, nil, nil, skill, math.random)), "fresh film at prime")
 end

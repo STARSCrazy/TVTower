@@ -73,6 +73,10 @@ function JobSellMovies:Prepare(pParams)
 end
 
 
+-- licences (episodes count) marked for selling at once; enough that
+-- selling keeps up with buying (benches: 2 let the stock grow past 140)
+local MAX_PENDING_SALES = 4
+
 function JobSellMovies:Tick()
 	function newarchivedMovie (licence)
 		local t =
@@ -121,8 +125,7 @@ function JobSellMovies:Tick()
 						self:LogInfo("  placing "..vm.Title.." (max topicality "..vm.maxTopicality.. ", times run " ..vm.timesRun ..") into suitcase for selling")
 						table.insert(case, vm)
 					end
-				elseif vm.timesRun > 0 and vm.planned <= 0 then
-					-- planned licences stay (selling one leaves a gap in the plan)
+				elseif self:IsSellable(vm) then
 					table.insert(movies,vm)
 				end
 			end
@@ -148,24 +151,29 @@ function JobSellMovies:Tick()
 		minLicenceCount = 35
 	end
 
-	local newLicenceToSell = nil
-
-	-- sell the licence whose sale brings more than keeping it
-	-- (AIEvaluate.SellWorth < 0), at most two pending sales
-	if toSellCount < 2 and table.count(movies) - toSellCount > minLicenceCount then
-		local env = self:GetSellEnv()
-		for _, vm in ipairs(movies) do
-			local luaLicence = TaskMovieDistributor.WrapLicence(vm.licence, false, true)
-			if luaLicence ~= nil then
-				vm.sellWorth = AIEvaluate.SellWorth(env, luaLicence)
+	-- sell the licences whose sale brings more than keeping them
+	-- (AIEvaluate.SellWorth < 0), most negative first, while fewer than
+	-- MAX_PENDING_SALES are pending; the minimum stock counts all archived
+	-- licences, not only the sellable ones
+	local rated = false
+	while toSellCount < MAX_PENDING_SALES and nArchive - toSellCount > minLicenceCount do
+		if not rated then
+			local env = self:GetSellEnv()
+			local player = getPlayer()
+			for _, vm in ipairs(movies) do
+				local luaLicence = TaskMovieDistributor.WrapLicence(vm.licence, false, true)
+				if luaLicence ~= nil then
+					vm.sellWorth = AIEvaluate.SellWorth(env, luaLicence, player.Personality, player.Skill)
+				end
 			end
+			rated = true
 		end
-		newLicenceToSell = self:FindLicenceToSell(movies)
-	end
+		local newLicenceToSell = self:FindLicenceToSell(movies)
+		if newLicenceToSell == nil then break end
 
-	if newLicenceToSell ~= nil then
 		self:LogInfo("mark worst licence for selling: "..newLicenceToSell.Title .. " (sell worth " .. math.floor(newLicenceToSell.sellWorth) .. ")")
 		table.insert(toSell, newLicenceToSell.referenceId)
+		toSellCount = toSellCount + 1
 
 		local childCount =  newLicenceToSell.licence:GetSubLicenceCount()
 		if childCount > 0 then
@@ -174,6 +182,7 @@ function JobSellMovies:Tick()
 				local child = newLicenceToSell.licence:GetSubLicenceAtIndex(i)
 				if child ~= nil then
 					table.insert(toSell, child:GetReferenceID())
+					toSellCount = toSellCount + 1
 				end
 			end
 		end
@@ -212,24 +221,23 @@ function JobSellMovies:Tick()
 	end
 end
 
--- the AIEvaluate env for SellWorth: the schedule's evaluation env plus
--- sell prices and the hours a kept licence is valued at (a module local
--- is not needed: it is built and used within one tick)
+-- the AIEvaluate env for SellWorth: the buying env (slot classes and how
+-- own licences cover them, TaskMovieDistributor:GetBuyEnv) plus sell
+-- prices. Built within one tick, not stored.
 function JobSellMovies:GetSellEnv()
 	local player = getPlayer()
-	local base = player.TaskList[_G["TASK_SCHEDULE"]]:GetEvaluationEnv()
+	local base = player.TaskList[_G["TASK_MOVIEDISTRIBUTOR"]]:GetBuyEnv()
 	local env = setmetatable({}, { __index = base })
-	env.day = TVT.GetDay()
 	env.sellPrice = function(luaLicence) return luaLicence.header.GetSellPrice(TVT.ME) end
-	env.episodes = function(luaLicence) return luaLicence.episodes end
-	env.broadcastLimit = function(luaLicence) return luaLicence.broadcastLimit end
-	env.keepHours = {}
-	if IsClassicMode() then
-		for _, class in ipairs(TaskMovieDistributor.SlotClasses()) do table.insert(env.keepHours, class.hour) end
-	else
-		env.keepHours = {14, 20}
-	end
 	return env
+end
+
+
+-- whether an archived licence may be sold at all: planned (or airing)
+-- licences stay, selling one leaves a gap in the plan; never broadcast
+-- ones were bought for a reason
+function JobSellMovies:IsSellable(vm)
+	return vm.timesRun > 0 and vm.planned <= 0
 end
 
 
