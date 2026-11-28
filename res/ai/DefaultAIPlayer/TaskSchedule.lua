@@ -633,25 +633,28 @@ end
 
 
 -- whether the ads planned after each block of the licence would still
--- reach their minimum audience
+-- pass: genre/flag limits and minimum audience (AIEvaluate.AdsFitProgramme)
 function TaskSchedule:AdsStillFit(day, hour, luaLicence)
-	local env = self:GetEvaluationEnv()
-	local total, audience, correction = AIEvaluate.PredictAudience(env, luaLicence, day, hour, nil, nil)
-	if audience == nil then return false end
-
-	local riskyness = self:GetGuessedAudienceRiskyness(day, hour, nil, 1, getPlayer())
 	local plan = MY.GetProgrammePlan()
+	local contracts = {}
 	for block = 0, math.max(1, luaLicence.blocks) - 1 do
 		local adDay, adHour = FixDayAndHour(day, hour + block)
 		local ad = plan.GetAdvertisement(adDay, adHour)
 		if ad ~= nil and ad.isType(TVT.Constants.BroadcastMaterialType.ADVERTISEMENT) == 1 then
 			local contract = TVT.of_getAdContractByID(ad.GetReferenceID())
-			if contract ~= nil and audience.GetTotalValue(contract.GetLimitedToTargetGroup()) * correction * riskyness < contract.GetMinAudience(TVT.ME) then
-				return false
-			end
+			if contract ~= nil then table.insert(contracts, contract) end
 		end
 	end
-	return true
+	if #contracts == 0 then return true end
+
+	local env = self:GetEvaluationEnv()
+	local total, audience, correction = AIEvaluate.PredictAudience(env, luaLicence, day, hour, nil, nil)
+	if audience == nil then return false end
+	local riskyness = self:GetGuessedAudienceRiskyness(day, hour, nil, 1, getPlayer())
+	local licence = luaLicence.licence
+	return AIEvaluate.AdsFitProgramme(contracts, licence.GetGenre(), licence.GetFlags(),
+		function(contract) return audience.GetTotalValue(contract.GetLimitedToTargetGroup()) * correction * riskyness end,
+		TVT.ME)
 end
 
 

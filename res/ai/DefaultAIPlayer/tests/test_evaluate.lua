@@ -258,3 +258,47 @@ function Test_ImageWeightFollowsProfitImage()
 	assert(AIEvaluate.ImageWeight(imageMinded, "mid") > AIEvaluate.ImageWeight(profitMinded, "mid"), "image weight")
 	assert(AIEvaluate.ImageWeight(imageMinded, "late") > AIEvaluate.ImageWeight(imageMinded, "early"), "phase weight")
 end
+
+
+-- a stub ad contract (methods are called with "." like engine objects)
+local function newContract(minAudience, limitedGenre, limitedFlag, forbiddenFlag)
+	return {
+		GetMinAudience = function(playerID) return minAudience end,
+		GetLimitedToTargetGroup = function() return 0 end,
+		GetLimitedToProgrammeGenre = function() return limitedGenre or -1 end,
+		GetLimitedToProgrammeFlag = function() return limitedFlag or 0 end,
+		GetForbiddenProgrammeFlag = function() return forbiddenFlag or 0 end
+	}
+end
+
+
+-- a slot improvement must keep the planned ads passing: genre and flag
+-- limits as well as the minimum audience
+function Test_AdsStillFitAfterSwap()
+	local GENRE_ACTION, GENRE_DRAMA = 1, 3
+	local FLAG_LIVE, FLAG_XRATED = 1, 8
+	local audience = function(contract) return 1000 end
+
+	-- genre limited ad: only a programme of that genre
+	local genreAd = { newContract(500, GENRE_ACTION) }
+	assert(not AIEvaluate.AdsFitProgramme(genreAd, GENRE_DRAMA, 0, audience, 1), "other genre must block the swap")
+	assert(AIEvaluate.AdsFitProgramme(genreAd, GENRE_ACTION, 0, audience, 1), "fitting genre allows the swap")
+	-- genre 0 is a real genre, not "unlimited"
+	assert(not AIEvaluate.AdsFitProgramme({ newContract(500, 0) }, GENRE_DRAMA, 0, audience, 1), "genre 0 limit")
+
+	-- forbidden flag
+	local forbiddenAd = { newContract(500, nil, nil, FLAG_XRATED) }
+	assert(not AIEvaluate.AdsFitProgramme(forbiddenAd, GENRE_DRAMA, FLAG_XRATED + FLAG_LIVE, audience, 1), "forbidden flag must block the swap")
+	assert(AIEvaluate.AdsFitProgramme(forbiddenAd, GENRE_DRAMA, FLAG_LIVE, audience, 1), "without the forbidden flag")
+
+	-- required flag
+	local flagAd = { newContract(500, nil, FLAG_LIVE) }
+	assert(not AIEvaluate.AdsFitProgramme(flagAd, GENRE_DRAMA, FLAG_XRATED, audience, 1), "missing required flag")
+	assert(AIEvaluate.AdsFitProgramme(flagAd, GENRE_DRAMA, FLAG_LIVE + FLAG_XRATED, audience, 1), "required flag present")
+
+	-- minimum audience, any ad of the blocks counts
+	local ads = { newContract(500), newContract(1500) }
+	assert(not AIEvaluate.AdsFitProgramme(ads, GENRE_DRAMA, 0, audience, 1), "second block's ad misses its audience")
+	assert(AIEvaluate.AdsFitProgramme({ newContract(500) }, GENRE_DRAMA, 0, audience, 1), "unlimited ad with enough audience")
+	assert(AIEvaluate.AdsFitProgramme({}, GENRE_DRAMA, 0, audience, 1), "no planned ads")
+end

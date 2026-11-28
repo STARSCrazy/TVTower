@@ -271,4 +271,24 @@ zwischengespeichert und nur verworfen, wenn eine Ausstrahlung die Aktualität de
 Lizenz senkt oder sich die Gegnerschätzung der Stunde ändert. Bewertet werden je
 Slot nur die 6 besten Kandidaten der alten Heuristik.
 
+### Nachtrag Task 5: Werbung bei Slot-Verbesserung, hard gegen normal
+
+`AdsStillFit` prüfte nur die Mindestzuschauer. Jetzt prüft es auch Genre-,
+Pflicht- und Verbots-Flags der Werbung wie die Engine. Isolierende Serien
+(24 × 14, Seed 2000, Differenz zu normal an Tag 14):
+
+| Variante | Differenz |
+|---|---|
+| hard, aktueller Code | +0,166 ± 0,284 |
+| hard ohne Slot-Verbesserung | −0,448 ± 0,222, signifikant |
+| hard mit Tempo und Startschwelle von normal | −0,105 ± 0,319 |
+| normal ohne Slot-Verbesserung | −0,066 ± 0,336 |
+| alter Code (e8becc1c), hard gegen normal | −0,212 ± 0,363 |
+| hard, aktueller Code, Seed 2100 | −0,021 ± 0,278 |
+
+Die −0,342 von vorher ließen sich nicht wiederholen. Die Slot-Verbesserung ist
+der große Hebel. Tempo und Schwelle von hard sind neutral. Zur Kontrolle
+normal gegen Referenz (16 × 14): −0,178 ± 0,414, Vermögen gleich (2,19 Mio.).
+`planDays` hat noch keinen Verbraucher, vorgesehen ist `LicenceWorth` in Task 6.
+
 <!-- RESULTS -->

@@ -251,6 +251,46 @@ end
 
 
 
+-- ===== ADS =====
+
+-- bitwise and of two non-negative integers (no bit operators needed)
+local function bitAnd(a, b)
+	local result, bit = 0, 1
+	while a > 0 and b > 0 do
+		if a % 2 == 1 and b % 2 == 1 then result = result + bit end
+		a, b, bit = math.floor(a / 2), math.floor(b / 2), bit * 2
+	end
+	return result
+end
+
+-- whether an ad contract accepts a programme of that genre and with those
+-- flags in front of it (as TAdContract.IsPassingRequirements: genre -1
+-- means "not limited", flags are bit masks)
+function AIEvaluate.AdAcceptsProgramme(contract, genre, flags)
+	local limitedGenre = contract.GetLimitedToProgrammeGenre()
+	if limitedGenre >= 0 and limitedGenre ~= genre then return false end
+	local limitedFlag = contract.GetLimitedToProgrammeFlag()
+	if limitedFlag > 0 and bitAnd(limitedFlag, flags) == 0 then return false end
+	local forbiddenFlag = contract.GetForbiddenProgrammeFlag()
+	if forbiddenFlag > 0 and bitAnd(forbiddenFlag, flags) ~= 0 then return false end
+	return true
+end
+
+
+-- whether all ad contracts planned after the blocks of a programme still
+-- pass with it: genre/flag limits and the minimum audience.
+-- expectedAudience(contract): audience the AI counts on in the contract's
+-- target group; me: own playerID (for GetMinAudience)
+function AIEvaluate.AdsFitProgramme(contracts, genre, flags, expectedAudience, me)
+	for _, contract in ipairs(contracts) do
+		if not AIEvaluate.AdAcceptsProgramme(contract, genre, flags) then return false end
+		if expectedAudience(contract) < contract.GetMinAudience(me) then return false end
+	end
+	return true
+end
+
+
+
 -- ===== PREDICTION ACCURACY =====
 
 -- The engine model misses parts of the real audience (news lead-in,

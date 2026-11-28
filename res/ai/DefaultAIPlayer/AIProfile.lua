@@ -40,7 +40,8 @@ _G["AISkill"] = class(KIDataObjekt, function(c)
 	c.startTaskAtPriority = 19
 	-- task priorities are multiplied with 1 +- priorityNoise
 	c.priorityNoise = 0.25
-	-- how many days ahead the AI plans
+	-- how many days ahead the AI values a licence; not used yet, consumer is
+	-- AIEvaluate.LicenceWorth (licence trading, plan Task 6)
 	c.planDays = 1
 	-- chance (0..1) to take the second-best option
 	c.mistakeRate = 0
