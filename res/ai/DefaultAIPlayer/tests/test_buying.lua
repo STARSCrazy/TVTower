@@ -482,12 +482,12 @@ function Test_BuyKeepsReserve()
 	local p = newPersonality()
 	p.expansionDrive = 5
 	local reserve = AIEvaluate.BuyReserve(1000000, 50000, p)
-	LuaTest.AssertNear(2 * 50000 + 0.15 * 1000000, reserve, 0.01, "fixed costs plus expansion share")
+	LuaTest.AssertNear(AIEvaluate.RESERVE_DAYS * 50000 + 5 * AIEvaluate.RESERVE_SHARE_PER_EXPANSION * 1000000, reserve, 0.01, "fixed costs plus expansion share")
 	local eager = newPersonality()
 	eager.expansionDrive = 10
 	assert(AIEvaluate.BuyReserve(1000000, 50000, eager) > reserve, "expansion drive keeps more")
-	assert(AIEvaluate.CanAfford(700000, 1000000, reserve), "affordable")
-	assert(not AIEvaluate.CanAfford(800000, 1000000, reserve), "would eat the reserve")
+	assert(AIEvaluate.CanAfford(1000000 - reserve, 1000000, reserve), "affordable")
+	assert(not AIEvaluate.CanAfford(1000000 - reserve + 1, 1000000, reserve), "would eat the reserve")
 	assert(not AIEvaluate.CanAfford(100000, 50000, 0), "never into credit")
 end
 

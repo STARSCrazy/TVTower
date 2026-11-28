@@ -315,14 +315,20 @@ AIEvaluate.MAX_TOPICALITY_LOSS = {0.03, 0.072, 0.132, 0.222, 0.342, 0.432, 0.492
 AIEvaluate.COVERAGE_DAYS = 2
 -- Betty: licence worth factor per Betty point (x image weight of the
 -- personality and phase), kept within these bounds (a weight, no ban)
+-- (Betty points come almost only from these licence facts: the engine's
+-- per-programme Betty modifiers are set for 1-2 database entries)
+-- (benches: doubling these did not raise Betty's love, it cost score)
 AIEvaluate.BETTY_WEIGHT_PER_POINT = 0.025
 AIEvaluate.BETTY_WEIGHT_MIN = 0.3
 AIEvaluate.BETTY_WEIGHT_MAX = 1.5
--- money kept after a licence purchase: fixed costs of this many days ...
-AIEvaluate.RESERVE_DAYS = 2
+-- money kept after a licence purchase: this share of a day's fixed costs
+-- (they are paid at midnight; BudgetManager keeps the hour-based part) ...
+-- Benches: 2 days blocked nearly every purchase after day 10 (fixed costs
+-- 0.35-0.9M per day vs. 0.7-2M money) and the programme fell behind.
+AIEvaluate.RESERVE_DAYS = 0.5
 -- ... plus this share of the money per point of expansion drive
 -- (stations come first; licences are never bought on credit)
-AIEvaluate.RESERVE_SHARE_PER_EXPANSION = 0.03
+AIEvaluate.RESERVE_SHARE_PER_EXPANSION = 0.02
 -- a licence is bought only if its worth is at least this share of its
 -- price: money has other uses (stations, prime-time films later)
 AIEvaluate.MIN_WORTH_PER_MONEY = 0.5
