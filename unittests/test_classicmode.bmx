@@ -318,6 +318,25 @@ Type ClassicModePauseTest Extends TTest
 		assertNull(bc.Attractions[0].AudienceFlowBonus, "no audience flow from the night")
 	End Method
 
+	'selling a station (or a restart) recomputes the current broadcast;
+	'in a pause hour that is the stale broadcast of the last evening and
+	'must not bring audience or an outage into the pause
+	Method TestPauseHourRecomputeKeepsZero() { test }
+		SetClassic()
+		BroadcastProgrammeAt(6, 0)
+		SetTime(6, 17, 30)
+		GetBroadcastManager().ResetAudienceResults()
+		Local pauseResult:TAudienceResult = GetBroadcastManager().GetAudienceResult(1)
+
+		GetBroadcastManager().ReComputePlayerAudience(1)
+		assertTrue(pauseResult = GetBroadcastManager().GetAudienceResult(1), "recompute keeps the pause result")
+		assertEqualsI(0, GetBroadcastManager().GetCurrentAudience(1), "audience after recompute")
+
+		GetBroadcastManager().SetBroadcastMalfunction(1)
+		assertTrue(pauseResult = GetBroadcastManager().GetAudienceResult(1), "malfunction keeps the pause result")
+		assertFalse(GetBroadcastManager().GetAudienceResult(1).broadcastOutage, "no outage in the pause")
+	End Method
+
 	Method Test24hOutageUnchanged() { test }
 		RunHour(5, 3, True)
 		Local stat:TDailyBroadcastStatistic = GetDailyBroadcastStatistic(5, False)

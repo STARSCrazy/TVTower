@@ -176,6 +176,8 @@ Type TBroadcastManager
 
 	'sets the current broadcast as malfunction
 	Method SetBroadcastMalfunction:Int(playerID:Int, broadcastType:Int = -1)
+		'broadcast pause (classic mode): nothing is on air that could fail
+		If Not GameRules.IsBroadcastHour(GetWorldTime().GetDayHour()) Then Return False
 		'adjust what is broadcasted now
 		'to do this we need to know what kind of broadcast this was
 		If broadcastType = -1 Then broadcastType = TVTBroadcastMaterialType.PROGRAMME
@@ -237,6 +239,9 @@ Type TBroadcastManager
 	'recalculates the audience of the given player
 	'other players DO NOT get adjusted (audience is "lost", not transferred)
 	Method ReComputePlayerAudience:Int(playerID:Int)
+		'broadcast pause (classic mode): the current broadcast is the stale
+		'one of the last evening, the pause audience stays zero
+		If Not GameRules.IsBroadcastHour(GetWorldTime().GetDayHour()) Then Return False
 		Local bc:TBroadcast = GetCurrentBroadcast()
 		bc.ReComputeAudienceOnlyForPlayer(playerID, GetPredecessorBroadcast(Sequence.GetBeforeProgrammeBroadcast(), bc), GetPredecessorBroadcast(Sequence.GetBeforeNewsShowBroadcast(), bc))
 		SetAudienceResult(playerID, GetCurrentBroadcast().GetAudienceResult(playerID))
