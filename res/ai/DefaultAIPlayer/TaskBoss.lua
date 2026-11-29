@@ -47,12 +47,47 @@ function TaskBoss:GetNextJobInTargetRoom()
 end
 
 
+-- whether credit follows need (AIEvaluate.CreditNeed/CreditRepay):
+-- skill switch useROIExpansion
+function TaskBoss.UsesCreditNeed()
+	local player = getPlayer()
+	return player ~= nil and player.Skill ~= nil and player.Skill.useROIExpansion == true
+end
+
+
+-- money planned for purchases that pay (a station worth buying that the
+-- money does not cover), only from today's plans
+function TaskBoss.PlannedSpend()
+	local player = getPlayer()
+	local stationTask = player.TaskList and player.TaskList[_G["TASK_STATIONMAP"]]
+	if stationTask ~= nil and stationTask.PlannedSpend ~= nil and stationTask.PlannedSpendDay == TVT.GetDay() then
+		return stationTask.PlannedSpend
+	end
+	return 0
+end
+
+
+-- daily fixed costs as the budget knows them
+function TaskBoss.DailyFixedCosts()
+	local player = getPlayer()
+	return (player.Budget and player.Budget.CurrentFixedCosts) or 0
+end
+
+
 function TaskBoss:BeforeBudgetSetup()
 	self:CalculateFixedCosts()
 	self.InvestmentPriority = 1
 
 	local player = getPlayer()
 	local money = player.money
+	if TaskBoss.UsesCreditNeed() then
+		-- credit costs interest every day: repay what is not needed
+		self.BudgetWeight = 0
+		local repay = AIEvaluate.CreditRepay({ money = money, credit = MY.GetCredit(-1), dailyExpense = (player.Budget and player.Budget.LastDayExpense) or 0 }, TaskBoss.DailyFixedCosts(), TaskBoss.PlannedSpend())
+		self.NeededInvestmentBudget = repay
+		if repay > 0 then self.InvestmentPriority = 1 else self.InvestmentPriority = 0 end
+		return
+	end
 	if player.coverage > 0.9 and player.maxTopicalityBlocksCount > 12 then
 		--do not spend all available money (image 0-100)
 		self.BudgetWeight = player.image / 15
@@ -121,6 +156,26 @@ function JobCheckCredit:Prepare(pParams)
 	local money = player.money
 	local creditAvailable = TVT.bo_getCreditAvailable()
 	self.Task.TryToGetCredit = 0
+	self.Task.TryToRepayCredit = 0
+	if TaskBoss.UsesCreditNeed() then
+		-- credit only for a need: planned purchases that pay and the fixed
+		-- costs due; repaid as soon as it is not needed (in a crisis too:
+		-- the credit is the most expensive debt besides a negative account)
+		local fixedCosts = TaskBoss.DailyFixedCosts()
+		local planned = TaskBoss.PlannedSpend()
+		if AIEvaluate.InCrisis(player) then planned = 0 end
+		local credit = MY.GetCredit(-1)
+		self.Task.TryToGetCredit = AIEvaluate.CreditNeed({ money = money, creditAvailable = creditAvailable }, planned, fixedCosts)
+		if self.Task.TryToGetCredit == 0 then
+			self.Task.TryToRepayCredit = AIEvaluate.CreditRepay({ money = money, credit = credit, dailyExpense = (player.Budget and player.Budget.LastDayExpense) or 0 }, fixedCosts, planned)
+		end
+		if self.Task.TryToGetCredit > 0 or self.Task.TryToRepayCredit > 0 then
+			self:LogInfo(string.format("credit: money=%d credit=%d planned=%d fixedCosts=%d -> take %d repay %d", money, credit, planned, fixedCosts, self.Task.TryToGetCredit, self.Task.TryToRepayCredit))
+		end
+		self.Task.GuessCreditAvailable = creditAvailable
+		self.Task.LastMoodLevel = TVT.bo_getBossMoodlevel()
+		return
+	end
 	if money < -30000 and player.hour > 5 then
 		-- ATTENTION: money might change until "tick()", we could handle
 		-- it but this behaviour seems more "natural" (to not see the

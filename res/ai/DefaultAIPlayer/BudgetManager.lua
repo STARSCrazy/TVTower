@@ -16,6 +16,10 @@ _G["BudgetManager"] = class(KIDataObjekt, function(c)
 	c:ResetDefaults()
 end)
 
+-- weight of the last day in the smoothed ad income per day
+BudgetManager.AD_INCOME_SMOOTHING = 0.3
+
+
 function BudgetManager:Log(message)
 	logWithLevel(LOG_INFO, self.CurrentLogLevel, message)
 end
@@ -52,8 +56,23 @@ function BudgetManager:CalculateNewDayBudget()
 		self.CurrentExpense = 0
 	end
 	self.LastDayProfit = self.CurrentIncome - self.CurrentExpense
+	-- spending of the day without credit repayments (CreditRepay keeps
+	-- half of it as operating reserve)
+	self.LastDayExpense = self.CurrentSpending or 0
+	self.CurrentSpending = 0
 	self.CurrentIncome = 0
 	self.CurrentExpense = 0
+	-- ad and infomercial income per day (smoothed: contracts pay when
+	-- they finish), for the return of stations (AIEvaluate.StationROI)
+	if self.CurrentAdIncome ~= nil then
+		if self.AdIncomePerDay == nil then
+			self.AdIncomePerDay = self.CurrentAdIncome
+		else
+			self.AdIncomePerDay = (1 - BudgetManager.AD_INCOME_SMOOTHING) * self.AdIncomePerDay + BudgetManager.AD_INCOME_SMOOTHING * self.CurrentAdIncome
+		end
+		self.AdIncomeDays = (self.AdIncomeDays or 0) + 1
+	end
+	self.CurrentAdIncome = 0
 
 	--reset obsolete fields
 	self.SavingParts = 0.0
@@ -78,7 +97,17 @@ function BudgetManager:UpdateBudget(money)
 	-- increase chances to go to boss for a credit
 	local player = getPlayer()
 	local bossTask = player.TaskList[TASK_BOSS]
-	if bossTask ~= nil and bossTask.GuessCreditAvailable > 0 then
+	if bossTask ~= nil and TaskBoss.UsesCreditNeed() then
+		-- credit by need: visit the boss when credit is needed or can be repaid
+		local fixedCosts = self.CurrentFixedCosts or 0
+		local planned = TaskBoss.PlannedSpend()
+		local need = AIEvaluate.CreditNeed({ money = money, creditAvailable = bossTask.GuessCreditAvailable or 0 }, planned, fixedCosts)
+		if need > 0 then
+			if money <= 0 and player.hour > 5 then bossTask.SituationPriority = 15 else bossTask.SituationPriority = 8 end
+		elseif AIEvaluate.CreditRepay({ money = money, credit = MY.GetCredit(-1), dailyExpense = (player.Budget and player.Budget.LastDayExpense) or 0 }, fixedCosts, planned) > 0 then
+			bossTask.SituationPriority = 3
+		end
+	elseif bossTask ~= nil and bossTask.GuessCreditAvailable > 0 then
 		if money < 100000 then
 			bossTask.SituationPriority = 5
 		elseif money <= 0 and player.hour > 5 then
@@ -219,6 +248,13 @@ function BudgetManager:OnMoneyChanged(value, reason, reference)
 
 			self.BudgetOnLastUpdateBudget = budgetNow
 		end
+	end
+
+	if value < 0 and reason ~= TVT.Constants.PlayerFinanceEntryType.CREDIT_REPAY then
+		self.CurrentSpending = (self.CurrentSpending or 0) - value
+	end
+	if reason == TVT.Constants.PlayerFinanceEntryType.EARN_ADPROFIT or reason == TVT.Constants.PlayerFinanceEntryType.EARN_INFOMERCIALREVENUE then
+		self.CurrentAdIncome = (self.CurrentAdIncome or 0) + value
 	end
 
 	if self.CurrentIncome ~= nil then

@@ -35,6 +35,47 @@ function TaskNewsAgency:typename()
 end
 
 
+-- days without a news of a genre in the news show before its abonnement
+-- counts as unused (and is lowered)
+TaskNewsAgency.UNUSED_DAYS = 2
+-- days a lowered abonnement is not raised again
+TaskNewsAgency.REUPGRADE_DAYS = 4
+
+
+-- whether news are bought by value per price and unused abonnements are
+-- lowered (skill switch useROIExpansion)
+function TaskNewsAgency.UsesNewsValue()
+	local player = getPlayer()
+	return player ~= nil and player.Skill ~= nil and player.Skill.useROIExpansion == true
+end
+
+
+-- a news of the genre went into the news show on that day
+function TaskNewsAgency:MarkNewsUsed(genre, day)
+	if self.newsGenreUsedDay == nil then self.newsGenreUsedDay = {} end
+	self.newsGenreUsedDay[genre] = day
+end
+
+
+-- whether the genre's news were not used for UNUSED_DAYS (an abonnement
+-- taken within that time counts as used)
+function TaskNewsAgency:IsAbonnementUnused(genre, day)
+	local used = self.newsGenreUsedDay and self.newsGenreUsedDay[genre]
+	if used ~= nil and day - used <= TaskNewsAgency.UNUSED_DAYS then return false end
+	local subscribed = self.newsGenreSubscribedDay and self.newsGenreSubscribedDay[genre]
+	if subscribed ~= nil and day - subscribed <= TaskNewsAgency.UNUSED_DAYS then return false end
+	return true
+end
+
+
+-- abonnement level to plan: an unused genre one level below its current
+-- one (at most the planned level), else the planned level
+function TaskNewsAgency.PlannedLevel(current, planned, unused)
+	if unused then return math.max(0, math.min(planned, current - 1)) end
+	return planned
+end
+
+
 function TaskNewsAgency:Activate()
 	self.hour = getPlayer().hour
 
@@ -315,12 +356,43 @@ function JobNewsAgencyAbonnements:Tick()
 --	end
 	local preventUpgrade = false
 
+	-- value mode: abonnements whose news are not used are lowered (any
+	-- time of the day, current affairs stays at level 1), a lowered one is
+	-- not raised again for some days; in a crisis unused ones are cancelled
+	-- and nothing is raised
+	local lowered = {}
+	if TaskNewsAgency.UsesNewsValue() then
+		local day = TVT.GetDay()
+		local crisis = AIEvaluate.InCrisis(player)
+		if self.Task.newsGenreLoweredDay == nil then self.Task.newsGenreLoweredDay = {} end
+		for genreIndex, genreID in ipairs(self.Task.newsGenrePriority) do
+			local oldLevel = TVT.ne_getNewsAbonnement(genreID)
+			local planned = newSubscriptionLevels[genreID]
+			if crisis then planned = math.min(planned, oldLevel) end
+			if oldLevel > 0 and self.Task:IsAbonnementUnused(genreID, day) then
+				planned = TaskNewsAgency.PlannedLevel(oldLevel, planned, true)
+				if crisis then planned = 0 end
+				if genreID == TVT.Constants.NewsGenre.CURRENTAFFAIRS then planned = math.max(1, planned) end
+				if planned < oldLevel then lowered[genreID] = true end
+			end
+			local loweredDay = self.Task.newsGenreLoweredDay[genreID]
+			if planned > oldLevel and loweredDay ~= nil and day - loweredDay < TaskNewsAgency.REUPGRADE_DAYS then
+				planned = oldLevel
+			end
+			newSubscriptionLevels[genreID] = planned
+		end
+	end
+
 	-- finally adjust levels
 	for genreIndex, genreID in ipairs(self.Task.newsGenrePriority) do
 		local oldLevel = TVT.ne_getNewsAbonnement(genreID)
 		local newFee = TVT.GetNewsAbonnementFee(genreID, newSubscriptionLevels[i])
 		local newLevel = newSubscriptionLevels[genreID]
-		if oldLevel > newLevel and (self.Task.hour < 21 or preventDowngrade) then
+		if lowered[genreID] then
+			TVT.ne_setNewsAbonnement(genreID, newLevel)
+			self.Task.newsGenreLoweredDay[genreID] = TVT.GetDay()
+			self:LogInfo("Lowering unused genre " ..genreID.. " abonnement level from " .. oldLevel .. " to " .. newLevel)
+		elseif oldLevel > newLevel and (self.Task.hour < 21 or preventDowngrade) then
 			--TODO subscriptions must be optimized anyway - permanent changes make no sense
 			--once the fixed costs reach a certain level, unsubscribing does not save much
 			self:LogDebug("no cancelling of subscription before 22 o'clock") 
@@ -333,6 +405,8 @@ function JobNewsAgencyAbonnements:Tick()
 		elseif oldLevel ~= newLevel then
 			TVT.ne_setNewsAbonnement(genreID, newSubscriptionLevels[genreID])
 			if(oldLevel < newLevel) then 
+				if self.Task.newsGenreSubscribedDay == nil then self.Task.newsGenreSubscribedDay = {} end
+				self.Task.newsGenreSubscribedDay[genreID] = TVT.GetDay()
 				preventUpgrade = true
 			else 
 				preventDowngrade = true
@@ -421,6 +495,7 @@ function JobNewsAgency:Tick()
 						TVT.ne_doNewsInPlan(slot-1, news.GetGUID())
 						--self.Task:PayFromBudget(price)
 					end
+					self.Task:MarkNewsUsed(news.GetGenre(), TVT.GetDay())
 
 					selectedNews = news
 
@@ -436,6 +511,31 @@ function JobNewsAgency:Tick()
 	end
 
 	self.Status = JOB_STATUS_DONE
+end
+
+
+-- the env for AIEvaluate.NewsValue: own audience of yesterday at the
+-- hour (else a share of the receivers), money per viewer of the own ads
+function JobNewsAgency.GetNewsEnv(cultureAward)
+	local player = getPlayer()
+	local receivers = MY.GetChannelReceivers()
+	local stats = player.Stats and player.Stats.BroadcastStatistics
+	local audiences = stats and stats.hourlyProgrammeAudience
+	local yesterday = TVT.GetDay() - 1
+	local schedule = player.TaskList and player.TaskList[_G["TASK_SCHEDULE"]]
+	local moneyPerViewer = 0
+	if schedule ~= nil and schedule.GetMoneyPerViewer ~= nil then moneyPerViewer = schedule:GetMoneyPerViewer() end
+	return {
+		me = TVT.ME,
+		moneyPerViewer = moneyPerViewer,
+		cultureAward = cultureAward,
+		cultureGenre = TVT.Constants.NewsGenre.CULTURE,
+		newsAudience = function(hour)
+			local entry = audiences and audiences[tostring(yesterday) .. string.format("%02d", hour)]
+			if entry ~= nil and entry.Audience ~= nil then return entry.Audience.GetTotalSum() end
+			return receivers * 0.05
+		end
+	}
 end
 
 
@@ -480,7 +580,12 @@ function JobNewsAgency:GetNewsList()
 	local cultureAward = 0
 	if getPlayer().currentAwardType == TVT.Constants.AwardType.CULTURE then
 		cultureAward = 1
-	end 
+	end
+
+	-- value mode: value per price (AIEvaluate.RankNews)
+	if TaskNewsAgency.UsesNewsValue() then
+		return AIEvaluate.RankNews(JobNewsAgency.GetNewsEnv(cultureAward == 1), currentNewsList, (getPlayer().hour + 1) % 24, getPlayer().Personality)
+	end
 
 	-- sort by attractivity modifed by paid-state-bonus
 	-- precache complex weight calculation

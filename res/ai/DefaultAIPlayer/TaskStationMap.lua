@@ -90,6 +90,38 @@ function TaskStationMap:GetNextJobInTargetRoom()
 end
 
 
+-- whether stations are bought by their return (AIEvaluate.StationROI):
+-- skill switch useROIExpansion
+function TaskStationMap.UsesROI()
+	local player = getPlayer()
+	return player ~= nil and player.Skill ~= nil and player.Skill.useROIExpansion == true
+end
+
+
+-- days of ad income needed before the return of a station is rated
+-- (before that the old rules buy the first stations)
+TaskStationMap.ROI_MIN_INCOME_DAYS = 2
+
+
+-- env for AIEvaluate.StationROI from own data: ad income per receiver
+-- and day, the personality's reach weight, the days rated by phase;
+-- nil while there is no ad income history yet
+function TaskStationMap:GetROIEnv()
+	if not TaskStationMap.UsesROI() then return nil end
+	local player = getPlayer()
+	local budget = player.Budget
+	local receivers = player.totalReceivers or 0
+	if budget == nil or budget.AdIncomePerDay == nil or (budget.AdIncomeDays or 0) < TaskStationMap.ROI_MIN_INCOME_DAYS or receivers <= 0 then
+		return nil
+	end
+	return {
+		revenuePerReceiver = budget.AdIncomePerDay / receivers,
+		reachWeight = AIEvaluate.ReachWeight(player.Personality, player.phase),
+		days = AIEvaluate.StationDays(player.phase)
+	}
+end
+
+
 function TaskStationMap:BeforeBudgetSetup()
 	local player = getPlayer()
 	local maxTopBlocks = player.maxTopicalityBlocksCount
@@ -106,6 +138,12 @@ function TaskStationMap:BeforeBudgetSetup()
 		self.BudgetWeight = 12
 	else
 		self.BudgetWeight = 8
+	end
+
+	if TaskStationMap.UsesROI() then
+		-- early expansion pays longest (and before opponents share the area)
+		if player.phase == "early" and self.BudgetWeight > 0 then self.BudgetWeight = self.BudgetWeight + 4 end
+		if AIEvaluate.InCrisis(player) then self.BudgetWeight = 0 end
 	end
 
 	if self.maxReceiverIncrease ~=nil and (self.maxReceiverIncrease < 0 or not IsNotTooLateToday(player.hour, 15))  then
@@ -186,7 +224,8 @@ function JobAnalyseStationMarket:Tick()
 	self.Task.maxReceiverIncrease = player.totalReceivers
 
 	--bankruptcy - do not grow too fast
-	if player.money > 5000000 then
+	--(rated by return instead once there is ad income to rate it by)
+	if player.money > 5000000 and self.Task:GetROIEnv() == nil then
 		if blocks < 60 then
 			if player.totalReceivers < 2500000 then
 				self.Task.maxReceiverIncrease = 2300000 - player.totalReceivers
@@ -483,7 +522,9 @@ function JobBuyStation:Prepare(pParams)
 	if self.Task.fixedCosts ~= nil then
 		neededBudget = neededBudget + self.Task.fixedCosts / 8
 	end
-	if (self.Task.CurrentBudget < neededBudget) then
+	-- (by return: a station that pays is planned even without the money,
+	-- the boss task takes credit for it)
+	if (self.Task.CurrentBudget < neededBudget) and self.Task:GetROIEnv() == nil then
 		self:LogDebug(" Cancel ... budget lower than needed investment budget")
 		self:SetCancel()
 	end
@@ -495,6 +536,18 @@ function JobBuyStation:Prepare(pParams)
 	end
 	self.Task.CurrentBudget = math.min(self.Task.CurrentBudget, moneyExcludingFixedCosts)
 	self.purchaseCount = 0
+
+	self.roiEnv = self.Task:GetROIEnv()
+	if AIEvaluate.InCrisis(player) and TaskStationMap.UsesROI() then
+		self:LogInfo(" Cancel ... crisis: no new stations")
+		self:SetCancel()
+	elseif self.roiEnv ~= nil then
+		-- the return decides: a share of the money beyond the fixed costs
+		-- (expansion drive) may go into a station that pays
+		local share = 0.4 + 0.06 * ((player.Personality and player.Personality.expansionDrive) or 5)
+		self.Task.CurrentBudget = math.max(self.Task.CurrentBudget, math.floor(share * moneyExcludingFixedCosts))
+		self.Task.PlannedSpend = nil
+	end
 end
 
 function JobBuyStation:SetCancel()
@@ -516,6 +569,10 @@ function JobBuyStation:GetAttraction(tempStation)
 	end
 	local exclusiveReceivers = tempStation.GetStationExclusiveReceivers()
 	local runningCosts = tempStation.GetRunningCosts()
+	local roiEnv = self.roiEnv or self.Task:GetROIEnv()
+	if roiEnv ~= nil then
+		return self:GetROIAttraction(roiEnv, tempStation, totalprice, price, exclusiveReceivers, runningCosts)
+	end
 	local pricePerViewer = (price / exclusiveReceivers) / 5 + runningCosts / exclusiveReceivers
 	local priceDiff = self.Task.CurrentBudget - price
 	--little influence by the amount of how well the budget is "used"
@@ -532,6 +589,38 @@ function JobBuyStation:GetAttraction(tempStation)
 		attraction = attraction * 0.5
 	end
 	self:LogTrace("    -> attraction: " .. attraction .. "  |  ".. pricePerViewer .. " - (" .. priceDiff .. " / currentBudget: " .. self.Task.CurrentBudget .. ")")
+	return attraction, totalprice, exclusiveReceivers
+end
+
+
+-- attraction by return: AIEvaluate.StationROI per money spent (< 0: does
+-- not pay). Part of the price the money does not cover would be credit:
+-- its interest counts. A station that pays but exceeds the budget is
+-- remembered as planned spend (the boss task takes credit for it).
+function JobBuyStation:GetROIAttraction(env, tempStation, totalprice, price, exclusiveReceivers, runningCosts)
+	local player = getPlayer()
+	local fixedCosts = (player.Budget and player.Budget.CurrentFixedCosts) or 0
+	local creditPart = math.max(0, totalprice - math.max(0, (player.money or 0) - fixedCosts))
+	local station = {
+		price = price,
+		exclusiveReceivers = exclusiveReceivers,
+		runningCosts = runningCosts,
+		financingCost = AIEvaluate.FinancingCost(creditPart)
+	}
+	local roi = AIEvaluate.StationROI(env, station, env.days or AIEvaluate.StationDays(player.phase))
+	local attraction = roi / math.max(1, totalprice)
+	if tempStation:CanSignContract() == 0 then
+		attraction = -3
+	elseif roi <= 0 then
+		attraction = -2
+	elseif totalprice > self.Task.CurrentBudget then
+		if self.Task.PlannedSpendDay ~= TVT.GetDay() or self.Task.PlannedSpend == nil or totalprice < self.Task.PlannedSpend then
+			self.Task.PlannedSpend = totalprice
+			self.Task.PlannedSpendDay = TVT.GetDay()
+		end
+		attraction = -1
+	end
+	self:LogTrace("    -> return " .. math.floor(roi) .. " attraction " .. attraction)
 	return attraction, totalprice, exclusiveReceivers
 end
 
@@ -600,7 +689,7 @@ function JobBuyStation:GetBestSatelliteOffer()
 					end
 
 					--if you can afford a satellite TAKE IT
-					if (bestOffer == nil and attraction > -3 and price < player.money and player.hour < 7 and exclusiveReceivers < self.Task.maxReceiverIncrease) then
+					if (bestOffer == nil and attraction > -3 and self.roiEnv == nil and price < player.money and player.hour < 7 and exclusiveReceivers < self.Task.maxReceiverIncrease) then
 						bestOffer = tempStation
 						bestAttraction = 3
 						bestIndex = i
@@ -774,8 +863,41 @@ end
 function JobSellStation:Prepare(pParams)
 end
 
+-- the station whose running costs its ad income does not pay (most
+-- negative daily return first); nil if all pay
+function JobSellStation:FindLossStation(env)
+	local worst, worstValue = nil, 0
+	local stationCount = TVT.of_getStationCount(TVT.ME)
+	for stationIndex = 0, stationCount - 1 do
+		local station = TVT.of_getStationAtIndex(TVT.ME, stationIndex)
+		if station ~= nil then
+			local daily = AIEvaluate.StationROI(env, {
+				price = 0,
+				exclusiveReceivers = station.GetStationExclusiveReceivers(),
+				runningCosts = station.GetRunningCosts()
+			}, 1)
+			if daily < worstValue then worst, worstValue = stationIndex, daily end
+		end
+	end
+	return worst, worstValue
+end
+
+
 function JobSellStation:Tick()
 	local player = getPlayer()
+	local roiEnv = self.Task:GetROIEnv()
+	if roiEnv ~= nil and TVT.of_getStationCount(TVT.ME) > 1 and player.gameDay ~= self.Task.LastDaySell
+	   and (player.coverage > 0.20 or AIEvaluate.InCrisis(player)) then
+		local worst, daily = self:FindLossStation(roiEnv)
+		if worst ~= nil then
+			if TVT.of_sellStation(worst) == TVT.RESULT_OK then
+				self:LogInfo("sold station losing " .. math.floor(-daily) .. " per day")
+			end
+		end
+		self.Task.LastDaySell = player.gameDay
+		self.Status = JOB_STATUS_DONE
+		return
+	end
 	local threshold = 0.6
 	if player.coverage > 0.7 then threshold = 0.4 end
 	if player.coverage > 0.20 and player.gameDay ~= self.Task.LastDaySell then
