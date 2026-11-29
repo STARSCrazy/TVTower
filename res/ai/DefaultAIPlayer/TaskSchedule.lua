@@ -14,6 +14,13 @@ ADSLOTSTATE_NO_TRAILER_FOUND = 64
 -- the audience model
 local VALUE_CANDIDATE_COUNT = 6
 
+-- opponent strengths last given to the engine predictor (playerID ->
+-- value, see RunAudiencePrediction). A module local like the env below.
+local predictorStrengths = {}
+-- the "luaLicences" of the day (see GetAllProgrammeLicences): licence ID
+-- -> luaLicence while day and licence count stay the same. Module local:
+-- they hold engine objects.
+local dayLicences = { day = nil, count = nil, byId = {} }
 -- the AIEvaluate env of this AI (see GetEvaluationEnv). A module local and
 -- not a task field: it holds functions and engine objects, which must not
 -- end up in savegames (one AI per Lua state).
@@ -805,8 +812,20 @@ end
 
 
 
+-- drops the luaLicences kept for the day
+function TaskSchedule.ForgetDayLicences()
+	dayLicences = { day = nil, count = nil, byId = {} }
+end
+
+
 -- fetch ALL "somehow broadcastable" licences of the player
--- fetch only once per task, then use cached list
+-- fetch only once per task, then use cached list.
+-- Reading a licence takes some twenty engine calls and the task starts
+-- two dozen times a day, so the luaLicence of a licence is kept for the
+-- day and read anew only when the licence changed (topicality, maximum
+-- topicality, quality, own runs) or the licence count did (the quality
+-- levels depend on it). What is kept with it: startableAt (see
+-- FilterProgrammeLicencesByBroadcastableState).
 function TaskSchedule:GetAllProgrammeLicences(forbiddenIDs)
 	local allLicences = {}
 	local licenceCount = TVT.of_getProgrammeLicenceCount()
@@ -859,7 +878,13 @@ function TaskSchedule:GetAllProgrammeLicences(forbiddenIDs)
 				t.qualityLevel = 4
 			end
 			--increase probability custom live productions are broadcasted
-			if t.maxTopicality > 0.95 and licence.IsAlwaysLive() > 0 then t.qualityLevel = math.random(4, 5) end
+			if t.maxTopicality > 0.95 and licence.IsAlwaysLive() > 0 then
+				t.qualityLevel = math.random(4, 5)
+				-- drawn anew whenever the list is built
+				t.randomLevel = true
+			end
+			-- live licences may start at changing times: their time check is not kept
+			if licence.IsLive() == 0 then t.startableAt = {} end
 --TODO!!!
 --			t.sentAndPlanned = TVT.of_GetBroadcastMaterialInProgrammePlanCount(licence.GetID(), fixedDay, 1, 1, 0)
 --			t.planned = licence.isPlanned()
@@ -868,6 +893,12 @@ function TaskSchedule:GetAllProgrammeLicences(forbiddenIDs)
 			t.licence = licence
 			return t;
 		end
+
+		local today = TVT.GetDay()
+		if dayLicences.day ~= today or dayLicences.count ~= licenceCount then
+			dayLicences = { day = today, count = licenceCount, byId = {} }
+		end
+		local known = dayLicences.byId
 
 		for i=0,licenceCount-1 do
 			local licence = TVT.of_getProgrammeLicenceAtIndex(i)
@@ -880,7 +911,15 @@ function TaskSchedule:GetAllProgrammeLicences(forbiddenIDs)
 				if (licence.isNewBroadcastPossible() == 0) then addIt = false end
 
 				if ( addIt == true ) then
-					luaLicence = newLuaLicence(licence)
+					local id = licence.GetID()
+					luaLicence = known[id]
+					if luaLicence == nil or luaLicence.topicality ~= licence:GetTopicality() or luaLicence.maxTopicality ~= licence.GetMaxTopicality()
+					   or luaLicence.quality ~= licence:GetQuality() or luaLicence.timesRun ~= licence:GetTimesBroadcasted(TVT.ME) then
+						luaLicence = newLuaLicence(licence)
+						known[id] = luaLicence
+					elseif luaLicence.randomLevel then
+						luaLicence.qualityLevel = math.random(4, 5)
+					end
 					if licenceCount > 70 and luaLicence.relativeTopicality < 1 and (luaLicence.relativeTopicality > 0.85 or luaLicence.maxTopicality > 0.6) then
 						--if many licences and almost full topicality - do not add
 					else
@@ -933,19 +972,28 @@ function TaskSchedule:FilterProgrammeLicencesByBroadcastableState(luaLicenceList
 	local filteredList = {}
 
 	if luaLicenceList ~= nil then
+		local timeKey = fixedDay * 24 + fixedHour
 		-- add every licence broadcastable at the given time
 		for k,luaLicence in pairs(luaLicenceList) do
-			local addIt = true
-			-- ignore when exceeding broadcast limits
-			if ( luaLicence.exceedingBroadcastLimit == 1 ) then addIt = false; end
-			-- ignore programme licences not allowed for that time
-			if ( luaLicence.licence.CanStartBroadcastAtTime(TVT.Constants.BroadcastMaterialType.PROGRAMME, fixedDay, fixedHour) ~= 1 ) then addIt = false; end
-			-- classic mode: all blocks have to end before the broadcast window closes
-			if ( TVT.Rules.AreBlocksInBroadcastWindow(fixedHour, luaLicence.blocks) ~= 1 ) then addIt = false; end
-			-- skip xrated programme during daytime
-			if (luaLicence.xrated == 1) and (fixedHour < 22 and fixedHour + luaLicence.blocks > 5) then addIt = false; end
+			-- the checks of licence and time: the same slots are asked for
+			-- again and again, so the answer is kept in luaLicence.startableAt
+			-- (if the luaLicence has that table, see GetAllProgrammeLicences)
+			local startableAt = luaLicence.startableAt
+			local addIt = startableAt and startableAt[timeKey]
+			if addIt == nil then
+				addIt = true
+				-- ignore when exceeding broadcast limits
+				if ( luaLicence.exceedingBroadcastLimit == 1 ) then addIt = false; end
+				-- ignore programme licences not allowed for that time
+				if ( addIt and luaLicence.licence.CanStartBroadcastAtTime(TVT.Constants.BroadcastMaterialType.PROGRAMME, fixedDay, fixedHour) ~= 1 ) then addIt = false; end
+				-- classic mode: all blocks have to end before the broadcast window closes
+				if ( addIt and TVT.Rules.AreBlocksInBroadcastWindow(fixedHour, luaLicence.blocks) ~= 1 ) then addIt = false; end
+				-- skip xrated programme during daytime
+				if (luaLicence.xrated == 1) and (fixedHour < 22 and fixedHour + luaLicence.blocks > 5) then addIt = false; end
+				if startableAt then startableAt[timeKey] = addIt end
+			end
 			-- skip forbidden IDs
-			if table.contains(forbiddenIDs, luaLicence.refId) then addIt = false end
+			if addIt and table.contains(forbiddenIDs, luaLicence.refId) then addIt = false end
 
 			if ( addIt == true ) then
 				table.insert(filteredList, luaLicence)
@@ -1526,22 +1574,36 @@ function TaskSchedule:RunAudiencePrediction(broadcast, day, hour, block, previou
 		self:LogDebug("RefreshMarkets() - previous analysis too old")
 	end
 
+	-- the predictor keeps the opponents' attractions: only changed
+	-- strengths are set (each costs a string conversion and new engine objects)
 	for playerID, strength in pairs(opponents) do
-		TVT.audiencePredictor.SetAverageValueAttractionString(playerID, tostring(strength))
+		if predictorStrengths[playerID] ~= strength then
+			TVT.audiencePredictor.SetAverageValueAttractionString(playerID, tostring(strength))
+			predictorStrengths[playerID] = strength
+		end
+	end
+
+	-- the statistics hold broadcasts up to the current hour (BusinessStats
+	-- adds them as they run): slots after it have none, no need to look
+	local statistics = self.Player.Stats.BroadcastStatistics
+	local now = TVT.GetDay() * 24 + TVT.GetDayHour()
+	local function pastAttraction(pastDay, pastHour, broadcastType)
+		if pastDay * 24 + pastHour > now then return nil end
+		return statistics:GetAttraction(pastDay, pastHour, broadcastType)
 	end
 
 	local previousDay, previousHour = FixDayAndHour(day, hour-1)
 	if previousBroadcastAttraction == nil then
-		previousBroadcastAttraction = self.Player.Stats.BroadcastStatistics:GetAttraction(previousDay, previousHour, TVT.Constants.BroadcastMaterialType.PROGRAMME)
+		previousBroadcastAttraction = pastAttraction(previousDay, previousHour, TVT.Constants.BroadcastMaterialType.PROGRAMME)
 	end
 	if previousNewsBroadcastAttraction == nil then
-		previousNewsBroadcastAttraction = self.Player.Stats.BroadcastStatistics:GetAttraction(previousDay, previousHour, TVT.Constants.BroadcastMaterialType.NEWSSHOW)
+		previousNewsBroadcastAttraction = pastAttraction(previousDay, previousHour, TVT.Constants.BroadcastMaterialType.NEWSSHOW)
 		if previousNewsBroadcastAttraction == nil then
 			--check for older news show (up to 6 hours) but with less
 			--attractivity the older the news is
 			for i = 1, 6 do
 				local lastNewsDay, lastNewsHour = FixDayAndHour(previousDay, previousHour - i)
-				previousNewsBroadcastAttraction = self.Player.Stats.BroadcastStatistics:GetAttraction(lastNewsDay, lastNewsHour, TVT.Constants.BroadcastMaterialType.NEWSSHOW)
+				previousNewsBroadcastAttraction = pastAttraction(lastNewsDay, lastNewsHour, TVT.Constants.BroadcastMaterialType.NEWSSHOW)
 				if previousNewsBroadcastAttraction ~= nil then
 					previousNewsBroadcastAttraction = TVT.CopyBasicAudienceAttraction(previousNewsBroadcastAttraction, 1.0 - i*0.1)
 					break

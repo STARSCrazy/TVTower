@@ -518,9 +518,9 @@ end
 -- a poor AI with a near-empty archive still buys a cheap filler (the
 -- reserve shrinks with the stock: an outage is worse); with a full archive
 -- the same purchase keeps the reserve
-local function buyTickWithStock(blocksCount, money)
+local function buyTickWithStock(blocksCount, money, hour)
 	globalPlayer = {
-		hour = 10, money = money, maxTopicalityBlocksCount = 0, coverage = 0.3,
+		hour = hour or 6, money = money, maxTopicalityBlocksCount = 0, coverage = 0.3,
 		Budget = { CurrentFixedCosts = 1000000 }, Personality = newPersonality()
 	}
 	local bought = 0
@@ -559,6 +559,31 @@ function Test_EmergencyBuyIgnoresReserve()
 end
 
 
+-- an emergency purchase must not overdraw the account at midnight: the
+-- part of the fixed-cost reserve due by the hour stays (nothing in the
+-- morning, all of it at night); the expansion share is still given up
+function Test_EmergencyBuyKeepsMidnightCosts()
+	local p = newPersonality()
+	p.expansionDrive = 5
+	local fixedCosts = 1000000
+	LuaTest.AssertEquals(0, AIEvaluate.FixedCostsDayShare(6), "morning: a day of income ahead")
+	LuaTest.AssertNear(16 / 24, AIEvaluate.FixedCostsDayShare(12), 0.0001, "noon")
+	LuaTest.AssertEquals(1, AIEvaluate.FixedCostsDayShare(21), "night: all of it")
+	LuaTest.AssertEquals(0, AIEvaluate.BuyReserve(300000, fixedCosts, p, 0, 6), "empty archive in the morning: no reserve")
+	LuaTest.AssertNear(AIEvaluate.RESERVE_DAYS * fixedCosts, AIEvaluate.BuyReserve(300000, fixedCosts, p, 0, 21), 0.01, "empty archive at night: fixed costs stay")
+	assert(AIEvaluate.BuyReserve(300000, fixedCosts, p, 0, 21) < AIEvaluate.BuyReserve(300000, fixedCosts, p, 200, 21), "never above the full reserve")
+	LuaTest.AssertNear(AIEvaluate.BuyReserve(300000, fixedCosts, p, 200), AIEvaluate.BuyReserve(300000, fixedCosts, p, 200, 21), 0.01, "full stock: hour does not matter")
+	LuaTest.AssertNear(AIEvaluate.BuyReserve(300000, fixedCosts, p, 4), AIEvaluate.BuyReserve(300000, fixedCosts, p, 4, 6), 0.01, "without hour: as in the morning")
+
+	-- the filler costs 60k: at night 300k do not leave the 500k due at midnight
+	LuaTest.AssertEquals(1, buyTickWithStock(4, 300000, 6), "morning: buys the filler")
+	LuaTest.AssertEquals(0, buyTickWithStock(4, 300000, 21), "night: would overdraw at midnight")
+	-- 570k: the fixed costs stay covered (510k left), the full reserve (557k) would not be
+	LuaTest.AssertEquals(1, buyTickWithStock(4, 570000, 21), "night with the fixed costs covered: buys")
+	LuaTest.AssertEquals(0, buyTickWithStock(200, 570000, 21), "full archive keeps the full reserve")
+end
+
+
 -- several sales per visit: after one sale, a licence covering the same
 -- class stays (the ratings assumed the other one kept)
 function Test_OneSalePerCoveredClass()
@@ -576,4 +601,414 @@ function Test_OneSalePerCoveredClass()
 	for _, vm in ipairs(picked) do table.insert(titles, vm.Title) end
 	LuaTest.AssertEquals("a,c,d", table.concat(titles, ","), "b covers a's class")
 	LuaTest.AssertEquals(1, #job:PickLicencesToSell(movies, classes, 1), "at most maxCount")
+end
+
+
+
+-- ===== values kept per licence (cost per tick) =====
+
+-- an env counting its audience predictions
+local function newCountingEnv(fields)
+	local env = newEnv(fields)
+	env.predictions = 0
+	local predict = env.predict
+	env.predict = function(licence, ...)
+		env.predictions = env.predictions + 1
+		return predict(licence, ...)
+	end
+	return env
+end
+
+
+-- rating a licence needs one prediction per slot class; a licence with a
+-- "slotValues" table keeps them: rating it again (new coverage after a
+-- purchase, sell check) predicts nothing and gives the same result
+function Test_SlotValuesKeptPerLicence()
+	local skill = newSkill()
+	local env = newCountingEnv()
+	local plain = newLicence(1, { [14] = 0.1, [18] = 0.2, [20] = 0.3 }, 100000)
+	local grossPlain = AIEvaluate.LicenceGrossValue(env, plain, nil, skill)
+	LuaTest.AssertEquals(5, env.predictions, "one prediction per class")
+	AIEvaluate.LicenceGrossValue(env, plain, nil, skill)
+	LuaTest.AssertEquals(10, env.predictions, "no table, nothing kept")
+
+	env.predictions = 0
+	local kept = newLicence(2, { [14] = 0.1, [18] = 0.2, [20] = 0.3 }, 100000, { slotValues = {} })
+	local gross, used = AIEvaluate.LicenceGrossValue(env, kept, nil, skill)
+	LuaTest.AssertEquals(5, env.predictions, "first rating predicts")
+	LuaTest.AssertNear(grossPlain, gross, 0.001, "same worth with and without kept values")
+	local again, usedAgain = AIEvaluate.LicenceGrossValue(env, kept, nil, skill)
+	LuaTest.AssertEquals(5, env.predictions, "second rating predicts nothing")
+	LuaTest.AssertEquals(gross, again, "same result")
+	LuaTest.AssertEquals(#used, #usedAgain, "same broadcasts")
+
+	-- the coverage is not part of what is kept: a covered prime lowers the worth
+	local covered = newCountingEnv({ slotClasses = newClasses({ [20] = 25000 }) })
+	local grossCovered = AIEvaluate.LicenceGrossValue(covered, kept, nil, skill)
+	LuaTest.AssertEquals(0, covered.predictions, "new coverage, no prediction")
+	assert(grossCovered < gross, "coverage ignored: " .. grossCovered .. " vs " .. gross)
+	local fresh = newLicence(3, { [14] = 0.1, [18] = 0.2, [20] = 0.3 }, 100000)
+	LuaTest.AssertNear(AIEvaluate.LicenceGrossValue(covered, fresh, nil, skill), grossCovered, 0.001, "as rated from scratch")
+
+	-- a time the licence may not run at is kept as well (and stays nil)
+	local nightOnly = newLicence(4, { [2] = 0.1, [20] = 0.3 }, 100000, { slotValues = {} })
+	local limited = newCountingEnv({ canBroadcastAt = function(licence, day, hour) return hour < 6 end })
+	LuaTest.AssertEquals(nil, AIEvaluate.SlotValue(limited, nightOnly, 4, 20, nil, skill), "not allowed at 20:00")
+	LuaTest.AssertEquals(nil, AIEvaluate.SlotValue(limited, nightOnly, 4, 20, nil, skill), "still not allowed")
+	LuaTest.AssertEquals(0, limited.predictions, "nothing predicted for a forbidden time")
+	LuaTest.AssertNear(10000, AIEvaluate.SlotValue(limited, nightOnly, 4, 2, nil, skill), 0.001, "night value")
+	-- another day is another value
+	AIEvaluate.SlotValue(limited, nightOnly, 5, 2, nil, skill)
+	LuaTest.AssertEquals(2, limited.predictions, "kept per day and hour")
+end
+
+
+-- the image and Betty weights are kept in the env, but follow the
+-- personality, its profitImage and the phase
+function Test_RelativeWeightsFollowProfile()
+	local function valueWith(env, personality)
+		local film = newLicence(1, { [20] = 0.3 }, 100000)
+		return AIEvaluate.ProgrammeValue(env, film, 3, 20, nil, personality, newSkill())
+	end
+	local function newImageEnv(phase)
+		return newEnv({ phase = phase, imageFactor = function() return 1 end, bettyPointsOf = function() return 3 end })
+	end
+	local p = newPersonality()
+	p.profitImage = 20
+	local env = newImageEnv("mid")
+	local first = valueWith(env, p)
+	LuaTest.AssertEquals(first, valueWith(env, p), "same inputs, same value")
+	LuaTest.AssertNear(30000 * (1 + AIEvaluate.ImageWeight(p, "mid") + AIEvaluate.BettyFactor(3, 20, p, "mid")), first, 0.001, "money + image + Betty")
+
+	p.profitImage = 90
+	local imageMinded = valueWith(env, p)
+	assert(imageMinded > first, "changed profitImage ignored: " .. imageMinded .. " vs " .. first)
+	LuaTest.AssertNear(valueWith(newImageEnv("mid"), p), imageMinded, 0.001, "as with a fresh env")
+
+	env.phase = "late"
+	LuaTest.AssertNear(valueWith(newImageEnv("late"), p), valueWith(env, p), 0.001, "phase change followed")
+	local other = newPersonality()
+	other.profitImage = 5
+	LuaTest.AssertNear(valueWith(newImageEnv("late"), other), valueWith(env, other), 0.001, "other personality followed")
+	LuaTest.AssertNear(valueWith(newImageEnv("late"), nil), valueWith(env, nil), 0.001, "no personality")
+end
+
+
+-- an engine licence as TaskMovieDistributor wraps it; "calls" counts how
+-- often it was wrapped (GetTitle is asked once per WrapLicence).
+-- attraction: at all hours; primeOnly: only at 20:00
+local function newEngineLicence(id, attraction, blocks, price, primeOnly)
+	local licence = { attraction = { [20] = attraction }, calls = 0, topicality = 1, price = price or 50000 }
+	if not primeOnly then
+		for hour = 0, 23 do licence.attraction[hour] = attraction end
+	end
+	local data = {
+		GetBlocks = function() return blocks end, IsXRated = function() return 0 end,
+		HasTargetGroup = function() return 0 end, IsCulture = function() return 0 end,
+		IsTrash = function() return 0 end, IsPaid = function() return 0 end,
+		IsLive = function() return 0 end, GetGenre = function() return 1 end,
+		HasSubGenre = function() return 0 end
+	}
+	licence.GetID = function() return id end
+	licence.GetReferenceID = licence.GetID
+	licence.GetTitle = function() licence.calls = licence.calls + 1; return "licence " .. id end
+	licence.GetSubLicenceCount = function() return 0 end
+	licence.GetData = function() return data end
+	licence.GetTopicality = function() return licence.topicality end
+	licence.GetMaxTopicality = function() return 1 end
+	licence.GetBroadcastLimit = function() return -1 end
+	licence.GetTimesBroadcasted = function() return 0 end
+	licence.GetPrice = function() return licence.price end
+	licence.GetGenre = function() return 1 end
+	licence.GetQuality = function() return attraction end
+	licence.isNewBroadcastPossible = function() return 1 end
+	licence.isPaid = function() return 0 end
+	licence.isLive = function() return 0 end
+	licence.IsLive = function() return 0 end
+	licence.IsAlwaysLive = function() return 0 end
+	licence.CanStartBroadcastAtTime = function() return 1 end
+	return licence
+end
+
+
+-- a movie agency visit with real TaskMovieDistributor code over stubbed
+-- engine licences: "stock" are the own licences, the schedule env counts
+-- its predictions. Returns the task, the schedule env and a restore function.
+local function newBuyVisit(stock)
+	local saved = { AITools = AITools, TASK_SCHEDULE = _G["TASK_SCHEDULE"] }
+	_G["TASK_SCHEDULE"] = "Schedule"
+	AITools = { GetBroadcastAttraction = function(self, licence, day, hour) return licence.GetQuality() end }
+	local base = newCountingEnv({ topicalityLoss = function() return 0 end })
+	base.predict = function(luaLicence, day, hour)
+		base.predictions = base.predictions + 1
+		return (luaLicence.licence.attraction[hour] or 0) * 1000000, nil
+	end
+	base.slotClasses = nil
+	globalPlayer = {
+		hour = 10, licencesToSell = {}, Personality = newPersonality(), Skill = newSkill(),
+		TaskList = { Schedule = { GetEvaluationEnv = function() return base end } }
+	}
+	TVT.GetDay = function() return 3 end
+	TVT.GetProgrammeLicenceCount = function() return #stock end
+	TVT.GetProgrammeLicenceAtIndex = function(index) return stock[index + 1] end
+	TVT.Constants.BroadcastMaterialType = { PROGRAMME = 1 }
+	TVT.Constants.ProgrammeGenre = { Erotic = 99 }
+	TVT.Rules.IsClassicMode = function() return 0 end
+	TVT.Rules.AreBlocksInBroadcastWindow = function() return 1 end
+	TaskMovieDistributor.ForgetWrappedLicences()
+	TaskMovieDistributor.ForgetWorths()
+	local task = LuaTest.NewInstance(TaskMovieDistributor, { LogLevel = LOG_OFF })
+	return task, base, function()
+		AITools = saved.AITools
+		_G["TASK_SCHEDULE"] = saved.TASK_SCHEDULE
+		TaskMovieDistributor.ForgetWrappedLicences()
+		TaskMovieDistributor.ForgetWorths()
+	end
+end
+
+
+-- the buying env still follows the stock: a purchase that fills the prime
+-- class raises what a further prime film has to beat, and the offer is
+-- rated again with the new coverage - without wrapping the old licences
+-- or predicting their audience a second time
+function Test_BuyEnvFollowsPurchases()
+	-- prime needs 4 hours x COVERAGE_DAYS blocks: three 2-block films leave a gap
+	local stock = { newEngineLicence(1, 0.1, 2), newEngineLicence(2, 0.1, 2), newEngineLicence(3, 0.1, 2) }
+	local task, base, restore = newBuyVisit(stock)
+	local offer = newEngineLicence(8, 0.3, 2, 100000, true)
+	local bought = newEngineLicence(9, 0.3, 2, 100000)
+
+	local env = task:GetBuyEnv()
+	local prime = env.slotClasses[1]
+	LuaTest.AssertEquals(20, prime.hour, "test setup: prime first")
+	LuaTest.AssertNear(5000, prime.alternative, 0.001, "prime not covered: half of the best own film")
+	LuaTest.AssertEquals(3, base.predictions, "own films rated for prime")
+	LuaTest.AssertEquals(task:GetBuyEnv(), env, "same stock: same env")
+	LuaTest.AssertEquals(3, base.predictions, "no new prediction for the same env")
+
+	local before = task:AppraiseLicence(offer)
+	LuaTest.AssertEquals(8, base.predictions, "the offer: one prediction per class")
+	LuaTest.AssertEquals(before, task:AppraiseLicence(offer), "rated once per coverage")
+
+	-- the purchase: one more own licence
+	table.insert(stock, bought)
+	local envAfter = task:GetBuyEnv()
+	assert(envAfter ~= env, "the env must be rebuilt after a purchase")
+	local primeAfter = envAfter.slotClasses[1]
+	LuaTest.AssertNear(10000, primeAfter.alternative, 0.001, "prime covered now: the weakest covering film")
+	LuaTest.AssertEquals(true, primeAfter.coveredBy[9], "the bought film covers prime")
+	LuaTest.AssertEquals(9, base.predictions, "only the bought film was predicted")
+	for _, licence in ipairs({ stock[1], stock[2], stock[3] }) do
+		LuaTest.AssertEquals(1, licence.calls, "old own licence wrapped once")
+	end
+
+	-- the offer is rated again with the new coverage, from its kept values
+	local after = task:AppraiseLicence(offer)
+	assert(after ~= before, "the rating of the old coverage must be dropped")
+	assert(after.gross < before.gross, "new coverage ignored: " .. after.gross .. " vs " .. before.gross)
+	LuaTest.AssertEquals(9, base.predictions, "re-rating predicts nothing")
+	LuaTest.AssertEquals(1, offer.calls, "offer wrapped once")
+	restore()
+end
+
+
+-- the luaLicences kept for the day are dropped when the licence changed
+-- (a broadcast cuts its topicality, the price follows reach and dealer)
+-- and on the next day; own licences and offers are kept apart
+function Test_WrappedLicenceFollowsLicenceState()
+	local stock = { newEngineLicence(1, 0.1, 2) }
+	local task, base, restore = newBuyVisit(stock)
+	local licence = stock[1]
+	local wrapped = TaskMovieDistributor.GetWrappedLicence(licence, false)
+	LuaTest.AssertEquals(wrapped, TaskMovieDistributor.GetWrappedLicence(licence, false), "kept while unchanged")
+	wrapped.slotValues[4 * 24 + 20] = 12345
+	LuaTest.AssertEquals(12345, AIEvaluate.SlotValue(base, wrapped, 4, 20, nil, newSkill()), "kept value used")
+
+	local asOffer = TaskMovieDistributor.GetWrappedLicence(licence, true)
+	assert(asOffer ~= wrapped, "offers are wrapped apart (target groups, evaluation material)")
+	LuaTest.AssertEquals(true, asOffer.market, "offer")
+
+	licence.topicality = 0.72
+	local afterBroadcast = TaskMovieDistributor.GetWrappedLicence(licence, false)
+	assert(afterBroadcast ~= wrapped, "a broadcast must drop the kept luaLicence")
+	LuaTest.AssertEquals(0.72, afterBroadcast.topicality, "new topicality")
+	LuaTest.AssertEquals(nil, afterBroadcast.slotValues[4 * 24 + 20], "values of the old state are gone")
+
+	licence.price = 80000
+	local afterPrice = TaskMovieDistributor.GetWrappedLicence(licence, false)
+	assert(afterPrice ~= afterBroadcast, "a new price must drop the kept luaLicence")
+	LuaTest.AssertEquals(80000, afterPrice.price, "new price")
+
+	TVT.GetDay = function() return 4 end
+	assert(TaskMovieDistributor.GetWrappedLicence(licence, false) ~= afterPrice, "a new day must drop the kept luaLicences")
+
+	-- the time check is kept with the luaLicence
+	local checks = 0
+	licence.CanStartBroadcastAtTime = function() checks = checks + 1; return 1 end
+	local today = TaskMovieDistributor.GetWrappedLicence(licence, false)
+	LuaTest.AssertEquals(true, TaskMovieDistributor.CanBroadcastAt(today, 5, 20), "allowed")
+	LuaTest.AssertEquals(true, TaskMovieDistributor.CanBroadcastAt(today, 5, 20), "allowed (kept)")
+	LuaTest.AssertEquals(1, checks, "engine asked once")
+	restore()
+end
+
+
+
+-- ===== only what can be bought is rated =====
+
+-- an offer of the movie agency for the buy and appraise jobs
+local function newOffer(id, price, series)
+	local single = (series and 0) or 1
+	return {
+		GetId = function() return id end, GetID = function() return id end, GetTitle = function() return "offer " .. id end,
+		GetPrice = function() return price end, isSingle = function() return single end, IsSingle = function() return single end,
+		GetQuality = function() return 0.3 end, GetMaxTopicality = function() return 1 end,
+		GetData = function() return { GetBlocks = function() return 2 end } end,
+		GetSubLicenceCount = function() return 0 end
+	}
+end
+
+
+-- a movie agency task whose ratings are counted (all offers are worth
+-- buying); returns the task, the list of rated IDs and of bought IDs
+local function newCountingTask(offers, player, money, budget)
+	globalPlayer = player
+	globalPlayer.Personality = newPersonality()
+	globalPlayer.money = money
+	local rated, bought = {}, {}
+	local entry = { worth = 50000, gross = 110000, perMoney = 0.8, maxBid = 400000, used = {}, allowed = true, rated = true }
+	local task = LuaTest.NewInstance(TaskMovieDistributor, {
+		CurrentBudget = budget, CurrentBargainBudget = budget, blocksCount = 200,
+		MoviesAtDistributor = {}, MoviesAtAuctioneer = {},
+		PayFromBudget = function(self, m) self.CurrentBudget = self.CurrentBudget - m end,
+		AppraiseWithLimits = function(self, licence) table.insert(rated, licence.GetId()); return entry end,
+		AppraiseLicence = function(self, licence) table.insert(rated, licence.GetId()); return entry end
+	})
+	for i, offer in ipairs(offers) do task.MoviesAtDistributor[i - 1] = offer end
+	task.BuyMovies = LuaTest.NewInstance(JobBuyMovies, { LogLevel = LOG_OFF, Task = task })
+	task.BuyMovies.shouldBuyMovie = function(self, movie) return 1 end
+	task.BidAuctions = LuaTest.NewInstance(JobBidAuctions, { LogLevel = LOG_OFF, Task = task })
+	TVT.GetMoney = function() return money end
+	TVT.md_doBuyProgrammeLicence = function(id) table.insert(bought, id); return TVT.RESULT_OK end
+	TaskMovieDistributor.ForgetWorths()
+	-- the buy job goes through the offers by worth: keep the given order
+	for i, offer in ipairs(offers) do
+		TaskMovieDistributor.RememberWorth(offer.GetId(), { worth = 1000 - i, gross = 2000, rated = false })
+	end
+	return task, rated, bought
+end
+
+
+-- a rating costs five audience predictions: a licence that cannot be paid
+-- (budget, highest price, money reserve) is not rated; the purchases are
+-- the same as with all licences rated
+function Test_UnpayableLicencesNotRated()
+	local player = { hour = 10, maxTopicalityBlocksCount = 0, coverage = 0.3, Budget = { CurrentFixedCosts = 0 } }
+	local task, rated, bought = newCountingTask({ newOffer(1, 100000), newOffer(2, 500000), newOffer(3, 90000), newOffer(4, 20000) }, player, 1000000, 200000)
+	task.BuyMovies:Prepare({})
+	task.BuyMovies:Tick()
+	-- 1 fits the budget; 2 is above it; after 1 the budget is 100000: 3 fits, then 4 does not (10000 left)
+	LuaTest.AssertEquals("1,3", table.concat(bought, ","), "bought within the budget")
+	LuaTest.AssertEquals("1,3", table.concat(rated, ","), "only payable licences rated")
+
+	-- the money reserve: 150000 money, expansion share 15000, price 140000
+	task, rated, bought = newCountingTask({ newOffer(1, 140000), newOffer(2, 100000) }, player, 150000, 200000)
+	task.BuyMovies:Prepare({})
+	task.BuyMovies:Tick()
+	LuaTest.AssertEquals("2", table.concat(bought, ","), "the reserve stays")
+	LuaTest.AssertEquals("2", table.concat(rated, ","), "what would eat the reserve is not rated")
+
+	-- not buying at all (enough fresh films late in the day): nothing rated
+	local late = { hour = 19, maxTopicalityBlocksCount = 5, coverage = 0.3, Budget = { CurrentFixedCosts = 0 } }
+	task, rated, bought = newCountingTask({ newOffer(1, 100000) }, late, 1000000, 200000)
+	task.BuyMovies:Prepare({})
+	task.BuyMovies:Tick()
+	LuaTest.AssertEquals(0, #rated + #bought, "no buying, no rating")
+end
+
+
+-- one series per visit may be bought over budget (coverage above 75 %):
+-- it is rated although over budget, and the first series worth buying
+-- uses the exception up - bought or not, as before
+function Test_SeriesOverBudgetStillRated()
+	local player = { hour = 10, maxTopicalityBlocksCount = 0, coverage = 0.8, Budget = { CurrentFixedCosts = 0 } }
+	local task, rated, bought = newCountingTask({ newOffer(1, 300000, true), newOffer(2, 300000, true), newOffer(3, 300000) }, player, 1000000, 200000)
+	task.BuyMovies:Prepare({})
+	task.BuyMovies:Tick()
+	LuaTest.AssertEquals("1", table.concat(bought, ","), "one series over budget")
+	LuaTest.AssertEquals("1", table.concat(rated, ","), "second series and the film over budget are not rated")
+
+	-- the reserve forbids the series (fixed costs 2M): the exception is used up all the same
+	local costly = { hour = 10, maxTopicalityBlocksCount = 0, coverage = 0.8, Budget = { CurrentFixedCosts = 2000000 } }
+	task, rated, bought = newCountingTask({ newOffer(1, 300000, true), newOffer(2, 300000, true) }, costly, 1000000, 200000)
+	task.BuyMovies:Prepare({})
+	task.BuyMovies:Tick()
+	LuaTest.AssertEquals(0, #bought, "the reserve stays")
+	LuaTest.AssertEquals("1", table.concat(rated, ","), "exception used up by the first series")
+end
+
+
+-- the appraise job rates for the sort order of the buy and bid jobs: only
+-- what they could act on right now
+function Test_AppraiseOnlyWhatCanBeBought()
+	local function appraise(task, hour)
+		globalPlayer.hour = hour
+		local job = LuaTest.NewInstance(JobAppraiseMovies, { LogLevel = LOG_OFF, Task = task, CurrentMovieIndex = 0, CurrentAuctionIndex = 0,
+			MovieMaxPrice = 1000000, SeriesMaxPrice = 1000000, MaxPricePerBlock = -1 })
+		job:Tick()
+	end
+	local player = { hour = 10, maxTopicalityBlocksCount = 0, coverage = 0.3, Budget = { CurrentFixedCosts = 0 } }
+	local task, rated = newCountingTask({ newOffer(1, 100000), newOffer(2, 500000) }, player, 1000000, 200000)
+	local nextBid, bidder = 150000, 2
+	task.MoviesAtAuctioneer[0] = newOffer(7, 100000)
+	TVT.md_getAuctionProgrammeLicenceBlockIndex = function(id) return 0 end
+	TVT.md_GetAuctionProgrammeLicenceNextBid = function(index) return nextBid end
+	TVT.md_GetAuctionProgrammeLicenceHighestBidder = function(index) return bidder end
+
+	appraise(task, 9)
+	LuaTest.AssertEquals("1", table.concat(rated, ","), "morning: the payable offer; bids wait")
+	appraise(task, 15)
+	LuaTest.AssertEquals("1,1,7", table.concat(rated, ","), "afternoon: the auction too")
+	nextBid = 250000
+	appraise(task, 15)
+	LuaTest.AssertEquals("1,1,7,1", table.concat(rated, ","), "next bid above the budget: auction not rated")
+	bidder = TVT.ME
+	appraise(task, 9)
+	LuaTest.AssertEquals("1,1,7,1,1,7", table.concat(rated, ","), "leading the auction: our highest bid stays current")
+
+	-- no base collection yet: no bids; no buying late in the day with fresh films
+	task.blocksCount = 12
+	globalPlayer.maxTopicalityBlocksCount = 5
+	local before = #rated
+	appraise(task, 19)
+	LuaTest.AssertEquals(before, #rated, "neither buying nor bidding: nothing rated")
+end
+
+
+-- the bid job rates an auction only when a bid is possible or we lead it
+function Test_AuctionRatedOnlyWhenBidPossible()
+	local player = { hour = 9, maxTopicalityBlocksCount = 0, coverage = 0.3, Budget = { CurrentFixedCosts = 0 } }
+	local task, rated = newCountingTask({}, player, 1000000, 200000)
+	local auction = newOffer(7, 100000)
+	task.MoviesAtAuctioneer[0] = auction
+	local nextBid, bidder, bids = 150000, 2, 0
+	TVT.md_getAuctionProgrammeLicenceBlockIndex = function(id) return 0 end
+	TVT.md_GetAuctionProgrammeLicenceNextBid = function(index) return nextBid end
+	TVT.md_GetAuctionProgrammeLicenceHighestBidder = function(index) return bidder end
+	TVT.md_doBidAuctionProgrammeLicence = function(id) bids = bids + 1; bidder = TVT.ME end
+	local job = task.BidAuctions
+	job:Prepare({})
+	job:Tick()
+	LuaTest.AssertEquals(0, #rated + bids, "early in the day: waits without rating")
+	globalPlayer.hour = 20
+	job:Tick()
+	LuaTest.AssertEquals(1, bids, "evening: bids")
+	LuaTest.AssertEquals(1, #rated, "rated for the bid")
+	job:Tick()
+	LuaTest.AssertEquals(1, bids, "leading: no further bid")
+	LuaTest.AssertEquals(2, #rated, "leading: rated (highest bid for the outbid event)")
+	bidder = 3
+	nextBid = 500000
+	job:Tick()
+	LuaTest.AssertEquals(2, #rated, "next bid above the budget: not rated")
 end

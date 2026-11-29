@@ -165,7 +165,9 @@ function JobSellMovies:Tick()
 		local env = self:GetSellEnv()
 		local player = getPlayer()
 		for _, vm in ipairs(movies) do
-			local luaLicence = TaskMovieDistributor.WrapLicence(vm.licence, false, true)
+			-- kept for the day with its values per slot class: a second
+			-- visit rates the licences again without new predictions
+			local luaLicence = TaskMovieDistributor.GetWrappedLicence(vm.licence, false)
 			if luaLicence ~= nil then
 				vm.luaId = luaLicence.Id
 				vm.sellWorth = AIEvaluate.SellWorth(env, luaLicence, player.Personality, player.Skill)

@@ -49,6 +49,10 @@
 --   sellPrice(licence)                  money a sale brings now
 --   slotClasses[i].longAlternative/coveredBy/nextAlternative (optional)
 --                                       see TaskMovieDistributor:SetSlotAlternatives
+--   licence.slotValues (optional)       table: the values per slot class of
+--                                       the licence are kept in it, see SlotValue
+--
+-- AIEvaluate itself keeps env.relativeWeights (see ProgrammeValue).
 
 _G["AIEvaluate"] = {}
 
@@ -224,6 +228,24 @@ function AIEvaluate.ImageWeight(personality, phase)
 end
 
 
+-- image weight (ImageWeight) and Betty weight (BettyMoneyRatio) of the
+-- personality in the env's phase. ProgrammeValue needs them for every
+-- candidate, so they are kept in the env while personality, its
+-- profitImage and the phase stay the same.
+local function relativeWeights(env, personality)
+	local phase = env.phase
+	local profitImage = personality and personality.profitImage
+	local cached = env.relativeWeights
+	if cached ~= nil and cached.personality == personality and cached.phase == phase and cached.profitImage == profitImage then
+		return cached.image, cached.betty
+	end
+	local image = AIEvaluate.ImageWeight(personality, phase)
+	local betty = AIEvaluate.BettyMoneyRatio(personality, phase)
+	env.relativeWeights = { personality = personality, phase = phase, profitImage = profitImage, image = image, betty = betty }
+	return image, betty
+end
+
+
 -- value of broadcasting the licence in the slot (money per broadcast hour):
 -- predicted audience x money per viewer, minus the topicality loss in money
 -- (2007 idea "value loss per broadcast", spread over the blocks), plus an
@@ -239,10 +261,11 @@ function AIEvaluate.ProgrammeValue(env, licence, day, hour, prev, personality, s
 	local loss = env.topicalityLoss(licence) / blocks
 	local imageFactor = 1
 	if env.imageFactor then imageFactor = env.imageFactor(licence) end
-	local image = money * AIEvaluate.ImageWeight(personality, env.phase) * imageFactor
+	local imageWeight, bettyRatio = relativeWeights(env, personality)
+	local image = money * imageWeight * imageFactor
 	local betty = 0
 	if env.bettyPointsOf then
-		betty = money * AIEvaluate.BettyFactor(env.bettyPointsOf(licence), hour, personality, env.phase)
+		betty = money * AIEvaluate.BettyFactor(env.bettyPointsOf(licence), hour, personality, env.phase, bettyRatio)
 	end
 
 	return money + image + betty - loss
@@ -338,7 +361,11 @@ AIEvaluate.RESERVE_DAYS = 0.5
 AIEvaluate.RESERVE_SHARE_PER_EXPANSION = 0.02
 -- below this many programme blocks in stock the reserve shrinks in
 -- proportion (to zero for an empty archive): an outage costs more than
--- the reserve protects; each purchase raises the count and so the reserve
+-- the reserve protects; each purchase raises the count and so the reserve.
+-- What stays even then is the part of the fixed-cost reserve due by the
+-- hour (FixedCostsDayShare): nothing in the morning, all of it at night,
+-- so an emergency purchase late in the day does not overdraw the account
+-- when the fixed costs are paid at midnight.
 AIEvaluate.EMERGENCY_BLOCKS = 36
 -- a licence is bought only if its worth is at least this share of its
 -- price: money has other uses (stations, prime-time films later)
@@ -458,6 +485,25 @@ local function topicalityRatios(env, licence, days)
 end
 
 
+-- value per block of a fresh broadcast of the licence at that time, nil
+-- if it may not run then (env.canBroadcastAt). The audience prediction
+-- behind it is the costly part of rating a licence, so the result is kept
+-- in licence.slotValues if the licence has that table: whoever creates
+-- the licence object decides how long its values hold (see
+-- TaskMovieDistributor.GetWrappedLicence).
+function AIEvaluate.SlotValue(env, licence, day, hour, personality, skill)
+	local known = licence.slotValues
+	local key = day * 24 + hour
+	if known ~= nil and known[key] ~= nil then return known[key] or nil end
+	local value = false
+	if env.canBroadcastAt == nil or env.canBroadcastAt(licence, day, hour) then
+		value = AIEvaluate.ProgrammeValue(env, licence, day, hour, nil, personality, skill)
+	end
+	if known ~= nil then known[key] = value end
+	return value or nil
+end
+
+
 -- what owning the licence brings: the weighted gains of its future
 -- broadcasts (see above) times the personality weight, plus what a
 -- later sale brings back. Returns the gross value and the broadcasts
@@ -470,12 +516,10 @@ function AIEvaluate.LicenceGrossValue(env, licence, personality, skill)
 	local today = env.day or 0
 
 	-- value per block of a fresh broadcast in each class
+	local classes = env.slotClasses or {}
 	local classValues = {}
-	for i, slot in ipairs(env.slotClasses or {}) do
-		local day = slot.valueDay or today
-		if env.canBroadcastAt == nil or env.canBroadcastAt(licence, day, slot.hour) then
-			classValues[i] = AIEvaluate.ProgrammeValue(env, licence, day, slot.hour, nil, personality, skill)
-		end
+	for i, slot in ipairs(classes) do
+		classValues[i] = AIEvaluate.SlotValue(env, licence, slot.valueDay or today, slot.hour, personality, skill)
 	end
 
 	local live = env.liveSlot and env.liveSlot(licence)
@@ -499,25 +543,37 @@ function AIEvaluate.LicenceGrossValue(env, licence, personality, skill)
 
 	local gain = 0
 	local used = {}
+	-- all episodes run at the same intervals (one day apart, the later
+	-- ones with fewer broadcasts within the lifetime): the topicality
+	-- ratios of the first episode hold for all
+	local ratios = nil
+	local liveValue = nil
 	for _, days in ipairs(AIEvaluate.BroadcastPlan(episodes, firstDay, limit)) do
-		local ratios = topicalityRatios(env, licence, days)
+		if ratios == nil then ratios = topicalityRatios(env, licence, days) end
 		for k, day in ipairs(days) do
-			local best = nil
+			local bestSlot, bestValue, bestGain = nil, nil, nil
 			if live ~= nil and k == 1 then
-				local value = AIEvaluate.ProgrammeValue(env, licence, live.valueDay or live.day, live.hour, nil, personality, skill)
-				best = { slot = live, value = value, gain = (value - (live.alternative or 0)) * blocks }
+				if liveValue == nil then
+					liveValue = AIEvaluate.ProgrammeValue(env, licence, live.valueDay or live.day, live.hour, nil, personality, skill)
+				end
+				bestSlot, bestValue = live, liveValue
+				bestGain = (liveValue - (live.alternative or 0)) * blocks
 			else
-				for i, slot in ipairs(env.slotClasses or {}) do
-					if classValues[i] ~= nil then
-						local value = classValues[i] * ratios[k]
+				local ratio = ratios[k]
+				for i, slot in ipairs(classes) do
+					local classValue = classValues[i]
+					if classValue ~= nil then
+						local value = classValue * ratio
 						local slotGain = (value - alternativeOf(slot, day)) * blocks
-						if best == nil or slotGain > best.gain then best = { slot = slot, value = value, gain = slotGain } end
+						if bestGain == nil or slotGain > bestGain then
+							bestSlot, bestValue, bestGain = slot, value, slotGain
+						end
 					end
 				end
 			end
-			if best ~= nil and best.gain > 0 then
-				gain = gain + best.gain * AIEvaluate.BroadcastWeight(day, planDays)
-				table.insert(used, { day = day, hour = best.slot.hour, value = best.value, gain = best.gain, slot = best.slot, nearTerm = day < coverDays })
+			if bestGain ~= nil and bestGain > 0 then
+				gain = gain + bestGain * AIEvaluate.BroadcastWeight(day, planDays)
+				table.insert(used, { day = day, hour = bestSlot.hour, value = bestValue, gain = bestGain, slot = bestSlot, nearTerm = day < coverDays })
 			end
 		end
 	end
@@ -569,28 +625,44 @@ function AIEvaluate.BettyHourFactor(hour)
 end
 
 
+-- Betty weight of the profile against its money weight
+function AIEvaluate.BettyMoneyRatio(personality, phase)
+	if personality == nil or AIProfile == nil then return 1 end
+	return AIProfile.PhaseWeight(personality, phase, "betty") / math.max(0.1, AIProfile.PhaseWeight(personality, phase, "money"))
+end
+
+
 -- share of the broadcast money a broadcast hour's Betty points are worth:
 -- the profile's Betty weight against its money weight (profitImage, phase:
 -- more in the late phase), bounded (a weight, no ban)
-function AIEvaluate.BettyFactor(points, hour, personality, phase)
-	local bettyWeight = 1
-	if personality ~= nil and AIProfile ~= nil then
-		bettyWeight = AIProfile.PhaseWeight(personality, phase, "betty") / math.max(0.1, AIProfile.PhaseWeight(personality, phase, "money"))
-	end
+-- bettyRatio (optional): BettyMoneyRatio(personality, phase), if known
+function AIEvaluate.BettyFactor(points, hour, personality, phase, bettyRatio)
+	local bettyWeight = bettyRatio or AIEvaluate.BettyMoneyRatio(personality, phase)
 	local factor = AIEvaluate.BETTY_VALUE_PER_POINT * bettyWeight * AIEvaluate.BettyHourFactor(hour) * (points or 0)
 	return math.max(AIEvaluate.BETTY_FACTOR_MIN, math.min(AIEvaluate.BETTY_FACTOR_MAX, factor))
+end
+
+
+-- share of the day's fixed costs to have ready at that hour (as
+-- BudgetManager:UpdateBudget saves for them: nothing until 7:00, then
+-- growing to all of them by 20:00)
+function AIEvaluate.FixedCostsDayShare(hour)
+	if hour == nil or hour <= 7 then return 0 end
+	return math.min(24, 4 + hour) / 24
 end
 
 
 -- money to keep after buying a licence: fixed costs (stations, credit
 -- interest, ...) of the next RESERVE_DAYS plus an expansion share
 -- blocksCount (optional): programme blocks in stock, see EMERGENCY_BLOCKS
-function AIEvaluate.BuyReserve(money, fixedCostsPerDay, personality, blocksCount)
+-- hour (optional): hour of the day, for what an emergency purchase keeps
+function AIEvaluate.BuyReserve(money, fixedCostsPerDay, personality, blocksCount, hour)
 	local drive = (personality and personality.expansionDrive) or 5
-	local reserve = AIEvaluate.RESERVE_DAYS * math.max(0, fixedCostsPerDay or 0)
-	reserve = reserve + AIEvaluate.RESERVE_SHARE_PER_EXPANSION * drive * math.max(0, money or 0)
+	local fixedCostsReserve = AIEvaluate.RESERVE_DAYS * math.max(0, fixedCostsPerDay or 0)
+	local reserve = fixedCostsReserve + AIEvaluate.RESERVE_SHARE_PER_EXPANSION * drive * math.max(0, money or 0)
 	if blocksCount ~= nil and blocksCount < AIEvaluate.EMERGENCY_BLOCKS then
 		reserve = reserve * math.max(0, blocksCount) / AIEvaluate.EMERGENCY_BLOCKS
+		reserve = math.max(reserve, fixedCostsReserve * AIEvaluate.FixedCostsDayShare(hour))
 	end
 	return reserve
 end
