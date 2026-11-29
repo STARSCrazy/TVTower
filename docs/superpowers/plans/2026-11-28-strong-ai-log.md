@@ -555,3 +555,60 @@ Logging-Kopien außerhalb des Repos, 8 Spiele × 14 Tage. Pro Stunde mitgeschrie
 - Im Score ist das an Tag 28 neutral. An Tag 14 liegt t7 signifikant hinter der Referenz, die noch schummelt.
 - Das Ziel „besser an Tag 28“ ist nicht erreicht.
 - Nächster Hebel: `PurchaseFinanceable` und die ROI-Tage weniger vorsichtig einstellen.
+
+## 2026-11-29 – Task 8: Engine-Balance (Mehrfach-Flags, Genre-Trend, Trailer)
+
+Drei Regeländerungen für alle Spieler, Mensch und KI, auf Manuels Wunsch. Die Werte stehen in `config/gamesettings/default.xml` unter `<engineBalance>`; die Vorgaben stehen in `source/game.balance.bmx`. Sie werden nicht gespeichert. Ein geladener Spielstand nutzt also die aktuellen Werte. Alte Spielstände laden: das neue Feld `saturation` beginnt bei 0, die gespeicherten Zufallswerte der Genres werden bei jedem Update aus der Config überschrieben.
+
+**1. Mehrere Flags (Fehler behoben, 38f8d918)**
+- Alt: `GetFlagsTargetGroupMod` multiplizierte die Flag-Werte und teilte durch die Anzahl. Zwei neutrale Flags (z. B. Trash + B-Movie) ergaben ×0,5, drei ×0,33.
+- Neu: Durchschnitt je Zielgruppe, wie bei `GetFlagsPopularityMod`/`GetFlagsTimeMod`, weiter auf 0..2 begrenzt. Zwei neutrale Flags ergeben 1,0; 1,2 und 0,8 ergeben 1,0; ein Flag bleibt unverändert.
+- Betrifft 314 von 5598 Programmen (5,6 %) mit mindestens zwei Flags. Sie sind jetzt nicht mehr halb so attraktiv.
+
+**2. Genre-Trend folgt den Ausstrahlungen (22b2ccd4)**
+
+| Wert | alt | neu |
+|---|---|---|
+| Ausstrahlung hebt den Trend (`genreBroadcastTrendBoost`) | +0,25..1,5 je Sendung | aus (0) |
+| Popularität je Ausstrahlung | −0,7^(n−1), nur wenn Pop > −5 | −1,5 × Gewicht (Gewicht = Zuschauer/Top-Sender (0,1..1) × Blöcke 1/1,4/1,6/1,8) |
+| Sättigung | – | Summe der Gewichte, je 12-h-Update ×0,5 |
+| Erholung bei wenig Ausstrahlung | weniger als 3 Sendungen in 12 h: +7/+4/+1 (bis über den Langzeitwert) | Sättigung < 1: bis zu +5 je Update in Richtung Langzeitwert, nie darüber; Langzeitwert +5/+3/+1 wie bisher, skaliert mit der Ruhe |
+| Zufall im Trend | ±15/5 = ±3 je Update | ±6/5 = ±1,2 |
+| Langzeitwert springt komplett | 2 % | 1 % |
+| Langzeitwert zufällig ändern | 13 %, Gauss ±35 | 7 %, Gauss ±20 |
+| Langzeitwert an Pop angleichen | 10 % | 10 % |
+
+- Grenzen (Langzeit −50..+50, Trend ±10, Übersättigung) und die Wirkung ×0,5..1,8 auf die Zuschauer bleiben.
+- Beispiel aus dem Test ohne Zufall: zwei Sender senden 2,5 Tage lang je 12 h drei Zweiteiler zur Primetime im selben Genre (volles Gewicht). Die Popularität fällt um 15 bis 30 Punkte. Ein Sender allein bewegt etwa die Hälfte.
+- Verhältnis Zufall zu Sendungen grob geschätzt: Der Zufall sinkt auf etwa 40 % des alten Werts. Eine Sendung zur Primetime bewegt jetzt 1,5 bis 2,5 Punkte statt netto etwa 0. Bei normalem Programm aller vier Sender kommt damit ungefähr die Hälfte der Bewegung aus den Sendungen. Gemessen ist das nicht.
+
+**3. Trailer (ad91c5ac)**
+
+| Wert | alt | neu |
+|---|---|---|
+| Zuwachs je Trailer | Quote × 0,9 × 0,98^n | Quote × 2,25 × 0,85^(Trailer davor) |
+| Prime-Trailer (8 % Quote) | +3,6 % Zuschauer | +9 % |
+| Obergrenze | Mod 1,0 = +50 % | unverändert |
+| Abklingen | keins | −22 % je Tag (beim Tageswechsel) |
+| Zurücksetzen | bei Ausstrahlung | unverändert |
+
+- Nebenbei behoben: Der Zähler der Trailer seit der letzten Ausstrahlung wurde unter dem Besitzer der Programmdaten gespeichert, nicht unter dem Sender. Das Nachlassen 0,98^n griff deshalb nie.
+- Begründung des Werts: Der Trailer ersetzt einen Werbespot. +9 % auf das Publikum eines Primetime-Films sind etwa die Zuschauer, die ein durchschnittlicher Spot zur Primetime bezahlt. Nachgerechnet ist das nur grob, nicht über eine Serie.
+
+**Tests:** TVTowerTests 123 Tests, 11 bekannte Fehler (TAudienceTest 1, ProgrammesTest 10); neu `unittests/test_balance.bmx` mit 13 Tests, alle grün. Lua-KI-Tests 68, 0 Fehler.
+
+**Bench auf der neuen Engine** (Bench-Build ad91c5ac, je 8 × 14, Sitzplätze rotiert)
+
+| Serie | Ergebnis Tag 14 | Läufe |
+|---|---|---|
+| aktuelle KI gegen Referenz | −0,388 ± 0,494, n. s.; Referenz gewinnt 7 von 8 | 8 gültig, 0 Abstürze, 0 Hänger, 0 Lua-Fehler |
+| Referenz gegen Referenz | −0,010 ± 0,446, n. s. | 8 gültig, 0 Abstürze, 0 Hänger |
+
+- Die eingefrorene Referenz-KI läuft auf der neuen Engine ohne Fehler.
+- Das Rauschen Referenz gegen Referenz bleibt klein (Task 4: 0,047 ± 0,776).
+- Absolutwerte Referenz gegen Referenz an Tag 14 (Schnitt je Spieler), alt (Task-4-Serie) → neu: Nettowert 2,20 → 1,75 Mio., Reichweite 3,71 → 3,55 Mio., Image 9,9 → 10,0, Werbeverträge erfüllt 111,5 → 110,5, gescheitert 1,6 → 2,3. Die alte Serie lief auf einem älteren Stand; der Unterschied geht nicht nur auf Task 8 zurück.
+- Aktuelle KI gegen Referenz (Unterschiede, * = signifikant): Reichweite −526 k*, Image −2,0*, Kredit −143 k*, erfüllte Verträge +12*, gescheiterte −1,9*, aiTickMs +0,05*.
+- Bekannte Meldungen „REMOVESCRIPT(): Trying to remove script not in player possession anymore“ in 2 Läufen, nicht neu.
+
+**Hinweis für Spieler (Changelog-Zeile):** Programme mit mehreren Flags verlieren nicht mehr die Hälfte ihrer Zuschauer; Genres nutzen sich ab, wenn alle Sender sie oft zeigen, und erholen sich in Sendepausen; Trailer bringen spürbar mehr Zuschauer (+9 % je Primetime-Trailer, höchstens +50 %), verblassen aber um 22 % pro Tag.
+- Das Repo führt kein eigenes Changelog; `tools/changeLog.sh` erzeugt es aus `git log`. Die Zeile steht deshalb hier und in den Commit-Betreffs.
