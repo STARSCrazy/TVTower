@@ -650,7 +650,16 @@ function TaskSchedule:GetEvaluationEnv()
 			end
 			return known or nil
 		end
-		env.groupShares = TaskSchedule.GroupShares
+		-- shares per audience object (the prediction cache keeps them)
+		local sharesOf = setmetatable({}, { __mode = "k" })
+		env.groupShares = function(audience)
+			local known = sharesOf[audience]
+			if known == nil then
+				known = TaskSchedule.GroupShares(audience) or false
+				sharesOf[audience] = known
+			end
+			return known or nil
+		end
 	end
 	if AISkill.Uses(skill, "useExperience") then
 		env.experienceFactor = function(broadcast, hour)
