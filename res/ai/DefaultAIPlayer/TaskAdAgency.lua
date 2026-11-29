@@ -787,6 +787,7 @@ function SignContracts:Tick()
 			-- skip contracts requiring too much
 			if self:ShouldSignContract(contract) == 1 then
 				local result = TVT.sa_doBuySpot(contract.GetID())
+				TaskSchedule.CountDecision(nil, "adSign")
 				if result == TVT.RESULT_OK then
 					openSpots = openSpots + contract.GetSpotCount()
 					contractsAllowed = contractsAllowed - 1

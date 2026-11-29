@@ -640,3 +640,28 @@ Drei Regeländerungen für alle Spieler, Mensch und KI, auf Manuels Wunsch. Die 
 - 4 × t9 hard: Score je Hauptstil von +0,29 (Saboteur) bis −0,24 (Expander, Specialist); kein Stil hoffnungslos.
 - Klassik 4 × 3 Tage: 0 Lua-Fehler, aber 2 Spieler-Tage mit je 1 Ausfallstunde (offen).
 - Image-Einheit der Betty-Deckelung geprüft: Prozent (0–100), passt zur Engine.
+
+## 2026-11-29 – Task 10: Spielwissen und Erfahrung
+
+**Umsetzung** (Abschnitt GAME KNOWLEDGE in `AIEvaluate.lua`, Schalter je Skill in `AISkill.PRESETS`, `AISkill.Uses` mit Rückfall auf das Preset für alte Spielstände)
+- Aktualitätsverlust nach Quote statt fester 28 % (`TopicalityKeep`, Genre- und Flag-Abnutzung aus `programmedatamods.xml`); im Lizenzwert Schritt für Schritt je Ausstrahlung.
+- Vorhersage mit der Nachrichtensendung derselben Stunde und Sequenz-Effekt (wie die Engine); für künftige Stunden die letzte eigene News-Attraktivität.
+- Gegner je Zielgruppe: Profil aus dem öffentlichen Publikum je Sender und Zielgruppe (neue API `GetPastAudienceTargetGroup`), an den Predictor über `SetTargetGroupAttractionString`. Nischen-Faktor 0,9–1,15, Specialist am stärksten. Genre-Gewohnheiten der Gegner (`GetPastProgrammeGenre`) senken den Lizenzwert stark belegter Genres.
+- Zuschauerfluss: geplanter Vorgänger geht in Vorhersage und Wert ein (Cache nach Vorgänger).
+- Kopf-an-Kopf (nur hard): Spitzenfilm bleibt für den späteren Primetime-Slot, wenn er dort viel mehr bringt.
+- Trailer: Ziel ist der eigene Primetime-Film, dem der Trailer am meisten bringt (Engine-Formel, Abklingen 22 %/Tag); im Lizenzwert +8 % für die erste Primetime-Ausstrahlung.
+- Erfahrung: Fehler je Genre × Stundenklasse × Zielgruppe, am Spieler gespeichert, begrenzt (0,5–2, ab 3 Beobachtungen).
+- Bench: `<csv>.decisions.csv` (Käufe nach Wertklasse, Tausch, Werbung, Trailerplan, Kopf-an-Kopf, Infomercial-Ende).
+- Fehler: `GetBlocks` nil abgesichert; undefiniertes `oldSpot`; Infomercials, deren Vertrag vorher voll wird, werden nicht mehr geplant bzw. ersetzt.
+- Skill: easy nur Trailerplan; normal alles außer Fluss und Kopf-an-Kopf; hard alles.
+
+**Tests:** test_knowledge.lua (8 Tests), Lua 87/87 grün; gesamt 123 Tests, 11 bekannte alte Fehler.
+
+**Bench (24 × 28 Tage, rotiert, 24h-Modus)**
+- t10 gegen t9 (hard): +0,567 ± 0,334 für t10 (signifikant), 18 von 24 Siegen; Betty, Reichweite, Image, Gesamtanteil signifikant besser. aiTickMs +0,18 ms je Minute (signifikant, Mehrkosten).
+- t10 gegen Referenz: +1,007 ± 0,239 (signifikant), 21 von 22 Siegen.
+- hard gegen normal: −0,09 ± 0,35 (n. s.) – Fluss und Kopf-an-Kopf bringen keinen messbaren Vorteil.
+- Abstürze/Hänger: je 1 Absturz (0xC0000005) und 1 Hänger in hard-vs-normal und vs-Referenz (Dumps in `D:\AIPC\tvtower-aibench\t10\*\dumps`), Ursache nicht untersucht.
+- Klassik (8 × 3 Tage): 0 Lua-Fehler; noch 2 Spieler-Tage mit je 1 Ausfallstunde (vorher Ursache Infomercial um 00:00; teilweise behoben).
+
+**Offen:** Absturz/Hänger-Dumps prüfen; Rest-Ausfälle Klassik; altes `TaskMovieDistributor.lua:920 isAvailable` (nil) einmal gesehen; Rechenzeit +0,18 ms.

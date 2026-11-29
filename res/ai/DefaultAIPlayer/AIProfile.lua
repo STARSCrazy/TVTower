@@ -49,6 +49,9 @@ _G["AISkill"] = class(KIDataObjekt, function(c)
 	c.useSlotImprovement = false
 	c.useROIExpansion = false
 	c.useAdAssignment = false
+	-- game knowledge switches (AISkill.KNOWLEDGE) are set by FromLevel and
+	-- left nil here: a skill of an old savegame has none, AISkill.Uses
+	-- falls back to the level's preset then
 end)
 
 
@@ -58,15 +61,49 @@ end
 
 
 -- presets per level; brainSpeed is a range {min, max}
+-- Game knowledge (the use* switches of AISkill.KNOWLEDGE): hard uses all
+-- of it, normal most (no planned audience flow, no head-to-head check),
+-- easy little (trailers for the next prime-time film only).
 AISkill.PRESETS = {
 	easy   = { brainSpeed = {3, 3}, startTaskAtPriority = 22, priorityNoise = 0.35, planDays = 1, mistakeRate = 0.25,
-	           useSlotImprovement = false, useROIExpansion = false, useAdAssignment = false },
+	           useSlotImprovement = false, useROIExpansion = false, useAdAssignment = false,
+	           useTopicalityCut = false, useNewsSequence = false, useOpponentGroups = false, useNiche = false,
+	           useTrailerPlan = true, useExperience = false, useAudienceFlow = false, useHeadToHead = false },
 	-- today's AI: BrainSpeed 4-6, threshold 19, noise 0.75-1.25
 	normal = { brainSpeed = {4, 6}, startTaskAtPriority = 19, priorityNoise = 0.25, planDays = 2, mistakeRate = 0,
-	           useSlotImprovement = true, useROIExpansion = true, useAdAssignment = true },
+	           useSlotImprovement = true, useROIExpansion = true, useAdAssignment = true,
+	           useTopicalityCut = true, useNewsSequence = true, useOpponentGroups = true, useNiche = true,
+	           useTrailerPlan = true, useExperience = true, useAudienceFlow = false, useHeadToHead = false },
 	hard   = { brainSpeed = {9, 10}, startTaskAtPriority = 15, priorityNoise = 0.05, planDays = 3, mistakeRate = 0,
-	           useSlotImprovement = true, useROIExpansion = true, useAdAssignment = true }
+	           useSlotImprovement = true, useROIExpansion = true, useAdAssignment = true,
+	           useTopicalityCut = true, useNewsSequence = true, useOpponentGroups = true, useNiche = true,
+	           useTrailerPlan = true, useExperience = true, useAudienceFlow = true, useHeadToHead = true }
 }
+
+-- the game knowledge switches:
+--   useTopicalityCut   topicality cut by the expected audience quote
+--   useNewsSequence    predictions with this hour's news show (sequence effect)
+--   useOpponentGroups  opponents per target group (from their public audience)
+--   useNiche           target groups/genres the opponents crowd count less
+--   useTrailerPlan     trailers for the next prime-time film, valued
+--   useExperience      learnt prediction error per genre, hour class, target group
+--   useAudienceFlow    the planned predecessor's audience flow in the value
+--   useHeadToHead      keep a top film for a later prime hour with weaker opponents
+AISkill.KNOWLEDGE = { "useTopicalityCut", "useNewsSequence", "useOpponentGroups", "useNiche",
+	"useTrailerPlan", "useExperience", "useAudienceFlow", "useHeadToHead" }
+
+
+-- whether the skill uses that switch; a skill from an old savegame has
+-- no game knowledge fields yet and gets the preset of its level
+function AISkill.Uses(skill, name)
+	if skill == nil then return false end
+	local value = skill[name]
+	if value == nil then
+		local preset = AISkill.PRESETS[skill.level or "normal"] or AISkill.PRESETS.normal
+		value = preset[name]
+	end
+	return value == true
+end
 
 
 -- level: "easy" | "normal" | "hard" (anything else counts as "normal")
@@ -85,6 +122,7 @@ function AISkill.FromLevel(level, rnd)
 	skill.useSlotImprovement = preset.useSlotImprovement
 	skill.useROIExpansion = preset.useROIExpansion
 	skill.useAdAssignment = preset.useAdAssignment
+	for _, name in ipairs(AISkill.KNOWLEDGE) do skill[name] = preset[name] == true end
 	return skill
 end
 -- <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<

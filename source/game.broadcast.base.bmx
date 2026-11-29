@@ -437,6 +437,17 @@ Type TBroadcastAudiencePrediction {_exposeToLua="selected"}
 		SetAverageValueAttraction(playerID, Float(avgValue))
 	End Method
 
+	'attraction per target group, the same for both genders: values are
+	'7 comma separated numbers (children, teenagers, housewives,
+	'employees, unemployed, managers, pensioners); a string because of
+	'the brl.reflection float bug (see above). Other counts are ignored.
+	Method SetTargetGroupAttractionString(playerID:Int, values:String) {_exposeToLua}
+		Local parts:String[] = values.Split(",")
+		If parts.length <> 7 Then Return
+		Local base:TAudienceBase = New TAudienceBase.Set(Float(parts[0]), Float(parts[1]), Float(parts[2]), Float(parts[3]), Float(parts[4]), Float(parts[5]), Float(parts[6]))
+		SetBaseAttraction(playerID, New TAudience.Set(base, base))
+	End Method
+
 	'expose commented out because of above mentioned brl.reflection bug
 	Method SetAverageValueAttraction(playerID:Int, avgValue:Float=1.0) '{_exposeToLua}
 		SetBaseAttraction(playerID, New TAudience.Set(avgValue, avgValue))

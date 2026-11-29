@@ -223,6 +223,8 @@ function Complete-Run($job, [int]$timedOut) {
 	$valid = [int]($reason -eq "")
 	if ($valid) {
 		Add-RunCsv $job.Csv $seriesCsv
+		# decision statistics of the current AI (one row per player, day and key)
+		Add-RunCsv ($job.Csv -replace '\.csv$', '.decisions.csv') ($seriesCsv -replace '\.csv$', '.decisions.csv')
 	} else {
 		Add-RunCsv $job.Csv $invalidCsv
 		$invalidRuns.Add("run $($job.Run): $reason")

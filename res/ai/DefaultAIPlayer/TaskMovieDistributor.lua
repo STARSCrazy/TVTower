@@ -552,6 +552,9 @@ function TaskMovieDistributor:GetBuyEnv()
 	env.targetGroupsOf = function(luaLicence) return luaLicence.targetGroups end
 	env.broadcastLimit = function(luaLicence) return luaLicence.broadcastLimit end
 	env.canBroadcastAt = TaskMovieDistributor.CanBroadcastAt
+	if player.Stats ~= nil and AISkill.Uses(player.Skill, "useNiche") then
+		env.genreCrowd = { habits = player.Stats:GetOpponentHabits(), me = TVT.ME }
+	end
 
 	local own = self:GetOwnCandidates()
 	self:SetSlotAlternatives(env, classes, own, {})
@@ -1257,6 +1260,8 @@ function JobBuyMovies:Tick()
 					self:LogInfo("Buying licence: " .. v:GetTitle() .. " (" .. v:GetId() .. ") - Price: " .. priceToPay..", worth: " .. math.floor(entry.worth) .. ", Quality: ".. v.GetQuality()..", MaxTop: "..v.GetMaxTopicality())
 					if TVT.md_doBuyProgrammeLicence(v:GetId()) == TVT.RESULT_OK then
 						AIEvaluate.ReserveSlots(entry.used)
+						TaskSchedule.CountDecision(nil, "buy")
+						TaskSchedule.CountDecision(nil, "buyWorth" .. TaskMovieDistributor.WorthClass(entry.worth, priceToPay))
 						stockBlocks = stockBlocks + TaskMovieDistributor.LicenceBlocks(v)
 					end
 
@@ -1431,3 +1436,14 @@ function JobSellSuitcaseLicences:Tick()
 	self.Status = JOB_STATUS_DONE
 end
 -- <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+
+
+-- class of a purchase for the decision statistics: worth against price
+-- (0 = below the price, 1 = up to twice, 2 = more)
+function TaskMovieDistributor.WorthClass(worth, price)
+	if worth == nil or price == nil or price <= 0 then return 0 end
+	local ratio = (worth + price) / price
+	if ratio < 1 then return 0 end
+	if ratio < 2 then return 1 end
+	return 2
+end

@@ -24,6 +24,15 @@
 --   topicalityLoss(licence)             money lost by one broadcast
 --   imageFactor(licence) (optional)     image effect of the programme, 1 = neutral
 --   phase                               game phase ("early", "mid", "late")
+--   topicalityLoss(licence, cut)        cut (optional): share of the
+--                                       topicality the broadcast cuts
+--
+-- game knowledge (all optional, see the section GAME KNOWLEDGE):
+--   quoteCut, receivers, wearoff(licence)  topicality cut by the quote
+--   crowding(hour)                      opponents' profile per target group
+--   groupShares(audience)               own audience share per target group
+--   experienceFactor(broadcast, hour)   learnt correction per genre/hour class
+--   trailerPlan                         first prime run gets planned trailers
 --
 -- buying and selling (LicenceWorth, MaxBid, SellWorth) also use:
 --   day                                 today
@@ -219,6 +228,7 @@ function AIEvaluate.PredictAudience(env, broadcast, day, hour, prevBroadcast, pr
 	local total, audience = env.predict(broadcast, day, hour, prevBroadcast, prevNews, opponents)
 	local correction = 1
 	if env.audienceCorrection then correction = env.audienceCorrection(hour) end
+	if env.experienceFactor then correction = correction * env.experienceFactor(broadcast, hour) end
 	return total * correction, audience, correction
 end
 
@@ -255,15 +265,27 @@ end
 -- predicted audience x money per viewer, minus the topicality loss in money
 -- (2007 idea "value loss per broadcast", spread over the blocks), plus an
 -- image term weighted by profitImage and phase
+-- Returns the value and the expected whole market quote of the first block
+-- (nil without env.receivers). Opponents crowding the programme's target
+-- groups lower the value (env.crowding, NicheFactor).
 function AIEvaluate.ProgrammeValue(env, licence, day, hour, prev, personality, skill)
-	local audience = AIEvaluate.PredictAudience(env, licence, day, hour, prev, nil)
+	local audience, audienceObject = AIEvaluate.PredictAudience(env, licence, day, hour, prev, nil)
+	local quote = nil
+	if env.receivers ~= nil and env.receivers > 0 then quote = audience / env.receivers end
+	local niche = 1
+	if env.crowding ~= nil and audienceObject ~= nil and env.groupShares ~= nil then
+		local crowding = env.crowding(hour)
+		if crowding ~= nil then
+			niche = AIEvaluate.NicheFactor(crowding, env.groupShares(audienceObject), personality)
+		end
+	end
 	local blocks = math.max(1, env.blocks(licence) or 1)
 	if env.blockAudienceFactor then
 		audience = audience * env.blockAudienceFactor(licence, day, hour, blocks)
 	end
 
 	local money = audience * env.moneyPerViewer
-	local loss = env.topicalityLoss(licence) / blocks
+	local loss = env.topicalityLoss(licence, 1 - AIEvaluate.TopicalityKeepFor(env, licence, quote)) / blocks
 	local imageFactor = 1
 	if env.imageFactor then imageFactor = env.imageFactor(licence) end
 	local imageWeight, bettyRatio = relativeWeights(env, personality)
@@ -273,30 +295,45 @@ function AIEvaluate.ProgrammeValue(env, licence, day, hour, prev, personality, s
 		betty = money * AIEvaluate.BettyFactor(env.bettyPointsOf(licence), hour, personality, env.phase, bettyRatio)
 	end
 
-	return money + image + betty - loss
+	return (money + image + betty) * niche - loss, quote
 end
 
 
 -- best candidate for the slot by value; with probability skill.mistakeRate
 -- the second best. Returns the licence and its value (nil if no candidate).
-function AIEvaluate.BestForSlot(env, candidates, day, hour, prev, personality, skill, rnd)
-	local best, bestValue = nil, nil
-	local second, secondValue = nil, nil
+-- laterSlots (optional): later prime-time slots {day, hour} of the same
+-- evening still to fill; a candidate worth clearly more there (weaker
+-- opponents, more viewers; see HeadToHeadScore) is kept for them. The
+-- value returned is the value in this slot.
+function AIEvaluate.BestForSlot(env, candidates, day, hour, prev, personality, skill, rnd, laterSlots)
+	local best, bestValue, bestScore = nil, nil, nil
+	local second, secondValue, secondScore = nil, nil, nil
+	local topValue = nil
 	for _, licence in ipairs(candidates) do
 		local value = AIEvaluate.ProgrammeValue(env, licence, day, hour, prev, personality, skill)
-		if bestValue == nil or value > bestValue then
-			second, secondValue = best, bestValue
-			best, bestValue = licence, value
-		elseif secondValue == nil or value > secondValue then
-			second, secondValue = licence, value
+		if topValue == nil or value > topValue then topValue = value end
+		local score = value
+		if laterSlots ~= nil and #laterSlots > 0 then
+			local later = {}
+			for i, slot in ipairs(laterSlots) do
+				later[i] = AIEvaluate.ProgrammeValue(env, licence, slot.day, slot.hour, nil, personality, skill)
+			end
+			score = AIEvaluate.HeadToHeadScore(value, later)
+		end
+		if bestScore == nil or score > bestScore then
+			second, secondValue, secondScore = best, bestValue, bestScore
+			best, bestValue, bestScore = licence, value, score
+		elseif secondScore == nil or score > secondScore then
+			second, secondValue, secondScore = licence, value, score
 		end
 	end
 
 	local mistakeRate = (skill and skill.mistakeRate) or 0
 	if second ~= nil and mistakeRate > 0 and (rnd or math.random)() < mistakeRate then
-		return second, secondValue
+		return second, secondValue, false
 	end
-	return best, bestValue
+	-- third result: a candidate worth more here was kept for a later slot
+	return best, bestValue, best ~= nil and bestValue < topValue
 end
 
 
@@ -409,8 +446,10 @@ end
 -- topicality at each of the given broadcast days (ascending, days from
 -- now): cut by TOPICALITY_CUT per broadcast, refreshed daily up to the
 -- maximum, which falls with each broadcast. refresh(maxTopicality)
--- (optional) replaces RefreshPerDay. Returns a list of topicalities.
-function AIEvaluate.TopicalityPath(topicality, maxTopicality, timesBroadcasted, days, refresh)
+-- (optional) replaces RefreshPerDay; keeps (optional) is the share each
+-- broadcast keeps (list, missing entries: 1 - TOPICALITY_CUT; see
+-- TopicalityKeep). Returns a list of topicalities.
+function AIEvaluate.TopicalityPath(topicality, maxTopicality, timesBroadcasted, days, refresh, keeps)
 	refresh = refresh or AIEvaluate.RefreshPerDay
 	local result = {}
 	local times = timesBroadcasted or 0
@@ -423,7 +462,7 @@ function AIEvaluate.TopicalityPath(topicality, maxTopicality, timesBroadcasted, 
 		end
 		day = broadcastDay
 		result[i] = top
-		top = top * (1 - AIEvaluate.TOPICALITY_CUT)
+		top = top * ((keeps and keeps[i]) or (1 - AIEvaluate.TOPICALITY_CUT))
 		times = times + 1
 	end
 	return result
@@ -480,15 +519,16 @@ function AIEvaluate.BroadcastPlan(episodes, firstDay, limit)
 end
 
 
--- topicality ratio (now = 1) at each broadcast of the plan
-local function topicalityRatios(env, licence, days)
+-- topicality ratio (now = 1) at each broadcast of the plan; keeps: see
+-- TopicalityPath (optional)
+local function topicalityRatios(env, licence, days, keeps)
 	local topicality = licence.topicality or 1
 	local maxTopicality = licence.maxTopicality or topicality
 	local refresh = nil
 	if env.topicalityRefresh then
 		refresh = function(maxTop) return env.topicalityRefresh(licence, maxTop) end
 	end
-	local path = AIEvaluate.TopicalityPath(topicality, maxTopicality, licence.timesRun, days, refresh)
+	local path = AIEvaluate.TopicalityPath(topicality, maxTopicality, licence.timesRun, days, refresh, keeps)
 	local ratios = {}
 	for k = 1, #days do
 		if topicality > 0 then ratios[k] = path[k] / topicality else ratios[k] = 1 end
@@ -505,6 +545,7 @@ end
 -- licence itself (see TaskMovieDistributor.GetWrappedLicence); values of
 -- an older env.valueVersion (money per viewer, phase or opponent memory
 -- changed since) are dropped here.
+-- Returns the value and the expected quote (see ProgrammeValue).
 function AIEvaluate.SlotValue(env, licence, day, hour, personality, skill)
 	local known = licence.slotValues
 	if known ~= nil and known.version ~= env.valueVersion then
@@ -512,13 +553,21 @@ function AIEvaluate.SlotValue(env, licence, day, hour, personality, skill)
 		known.version = env.valueVersion
 	end
 	local key = day * 24 + hour
-	if known ~= nil and known[key] ~= nil then return known[key] or nil end
-	local value = false
-	if env.canBroadcastAt == nil or env.canBroadcastAt(licence, day, hour) then
-		value = AIEvaluate.ProgrammeValue(env, licence, day, hour, nil, personality, skill)
+	if known ~= nil and known[key] ~= nil then
+		return known[key] or nil, known.quotes and known.quotes[key]
 	end
-	if known ~= nil then known[key] = value end
-	return value or nil
+	local value, quote = false, nil
+	if env.canBroadcastAt == nil or env.canBroadcastAt(licence, day, hour) then
+		value, quote = AIEvaluate.ProgrammeValue(env, licence, day, hour, nil, personality, skill)
+	end
+	if known ~= nil then
+		known[key] = value
+		if quote ~= nil then
+			if known.quotes == nil then known.quotes = {} end
+			known.quotes[key] = quote
+		end
+	end
+	return value or nil, quote
 end
 
 
@@ -533,11 +582,12 @@ function AIEvaluate.LicenceGrossValue(env, licence, personality, skill)
 	local coverDays = AIEvaluate.COVERAGE_DAYS
 	local today = env.day or 0
 
-	-- value per block of a fresh broadcast in each class
+	-- value per block of a fresh broadcast in each class (and the quote,
+	-- which decides the topicality cut)
 	local classes = env.slotClasses or {}
-	local classValues = {}
+	local classValues, classQuotes = {}, {}
 	for i, slot in ipairs(classes) do
-		classValues[i] = AIEvaluate.SlotValue(env, licence, slot.valueDay or today, slot.hour, personality, skill)
+		classValues[i], classQuotes[i] = AIEvaluate.SlotValue(env, licence, slot.valueDay or today, slot.hour, personality, skill)
 	end
 
 	local live = env.liveSlot and env.liveSlot(licence)
@@ -563,18 +613,33 @@ function AIEvaluate.LicenceGrossValue(env, licence, personality, skill)
 	local used = {}
 	-- all episodes run at the same intervals (one day apart, the later
 	-- ones with fewer broadcasts within the lifetime): the topicality
-	-- ratios of the first episode hold for all
+	-- ratios of the first episode hold for all. With the quote-dependent
+	-- cut (env.quoteCut) each broadcast of the first episode keeps the
+	-- share its chosen slot's quote leaves, so its ratios are found one
+	-- broadcast after the other.
 	local ratios = nil
-	local liveValue = nil
+	local liveValue, liveQuote = nil, nil
 	for _, days in ipairs(AIEvaluate.BroadcastPlan(episodes, firstDay, limit)) do
-		if ratios == nil then ratios = topicalityRatios(env, licence, days) end
+		local keeps = nil
+		if ratios == nil then
+			if env.quoteCut then
+				ratios, keeps = {}, {}
+			else
+				ratios = topicalityRatios(env, licence, days)
+			end
+		end
 		for k, day in ipairs(days) do
-			local bestSlot, bestValue, bestGain = nil, nil, nil
+			if keeps ~= nil then
+				local prefix = {}
+				for j = 1, k do prefix[j] = days[j] end
+				ratios[k] = topicalityRatios(env, licence, prefix, keeps)[k]
+			end
+			local bestSlot, bestValue, bestGain, bestQuote = nil, nil, nil, nil
 			if live ~= nil and k == 1 then
 				if liveValue == nil then
-					liveValue = AIEvaluate.ProgrammeValue(env, licence, live.valueDay or live.day, live.hour, nil, personality, skill)
+					liveValue, liveQuote = AIEvaluate.ProgrammeValue(env, licence, live.valueDay or live.day, live.hour, nil, personality, skill)
 				end
-				bestSlot, bestValue = live, liveValue
+				bestSlot, bestValue, bestQuote = live, liveValue, liveQuote
 				bestGain = (liveValue - (live.alternative or 0)) * blocks
 			else
 				local ratio = ratios[k]
@@ -582,12 +647,21 @@ function AIEvaluate.LicenceGrossValue(env, licence, personality, skill)
 					local classValue = classValues[i]
 					if classValue ~= nil then
 						local value = classValue * ratio
+						-- trailers are planned for the first prime-time run
+						if k == 1 and env.trailerPlan and slot.hour >= AIEvaluate.TRAILER_TARGET_FIRST_HOUR then
+							value = value * (1 + AIEvaluate.TRAILER_PLAN_GAIN)
+						end
 						local slotGain = (value - alternativeOf(slot, day)) * blocks
 						if bestGain == nil or slotGain > bestGain then
-							bestSlot, bestValue, bestGain = slot, value, slotGain
+							bestSlot, bestValue, bestGain, bestQuote = slot, value, slotGain, classQuotes[i]
 						end
 					end
 				end
+			end
+			if keeps ~= nil then
+				local quote = nil
+				if bestQuote ~= nil then quote = bestQuote * (ratios[k] or 1) end
+				keeps[k] = AIEvaluate.TopicalityKeepFor(env, licence, quote)
 			end
 			if bestGain ~= nil and bestGain > 0 then
 				gain = gain + bestGain * AIEvaluate.BroadcastWeight(day, planDays)
@@ -605,6 +679,10 @@ end
 -- what buying the licence for its price brings (> 0: worth buying)
 function AIEvaluate.LicenceWorth(env, licence, personality, skill)
 	local gross = AIEvaluate.LicenceGrossValue(env, licence, personality, skill)
+	-- genres the opponents air a lot (env.genreCrowd: habits, me)
+	if env.genreCrowd ~= nil and env.genreOf ~= nil then
+		gross = gross * AIEvaluate.GenreCrowdFactor(env.genreCrowd.habits, env.genreCrowd.me, env.genreOf(licence), personality)
+	end
 	return gross - env.price(licence)
 end
 
@@ -1701,4 +1779,424 @@ function AIEvaluate.ScriptFocusFactor(personality, genre, isSeries)
 		end
 	end
 	return factor
+end
+
+
+
+
+-- ===== GAME KNOWLEDGE =====
+--
+-- What a player who knows the game uses: fixed rules and constants of the
+-- engine (the same for everyone, written down in the game data) and what
+-- can be seen of the opponents - their past audience per channel and
+-- target group and the genre they aired, as the statistics screen and the
+-- TV show it. Never their programme quality, licences or plans. Plus the
+-- AI's own experience: how far off its predictions were, per genre, hour
+-- class and target group. Rules: engine-audience-rules.md of the plan.
+
+-- topicality cut of a broadcast (TBroadcastMaterial.GetTopicalityCutModifier,
+-- TProgrammeData.CutTopicality): base wear-off of all programmes
+-- (TProgrammeDataCollection.wearoffFactor), minimum relative cut, base cut,
+-- minimum absolute cut. The AI plays at economy difficulty "normal"
+-- (topicality cut modifier 1).
+AIEvaluate.WEAROFF_FACTOR = 1.25
+AIEvaluate.CUT_MIN_RELATIVE = 0.2
+AIEvaluate.CUT_BASE = 0.1
+AIEvaluate.CUT_MIN_ABSOLUTE = 0.15
+-- wear-off of the main genre (config/programmedatamods.xml "wearoff-mod";
+-- missing genres 1)
+AIEvaluate.GENRE_WEAROFF = {
+	[2] = 1.05, [4] = 1.05, [5] = 0.9, [6] = 0.85, [7] = 0.95, [8] = 0.9, [9] = 0.85,
+	[10] = 1.05, [13] = 1.1, [14] = 1.05, [16] = 1.1, [17] = 1.05, [18] = 1.1,
+	[100] = 1.1, [101] = 1.1, [102] = 1.1, [103] = 1.1, [104] = 1.1,
+	[200] = 1.15, [201] = 1.15, [202] = 1.15, [203] = 1.15, [204] = 1.15,
+	[300] = 1.05, [301] = 1.05
+}
+-- wear-off of programme data flags (TProgrammeDataCollection.GetFlagsWearoffModifier):
+-- live, culture, cult, trash, b-movie, paid
+AIEvaluate.FLAG_WEAROFF = { [1] = 1.25, [4] = 0.95, [8] = 0.85, [16] = 1.10, [32] = 1.15, [128] = 1.30 }
+
+
+-- wear-off modifier of a programme (genre x flags)
+function AIEvaluate.WearoffModifier(genre, flags)
+	local mod = AIEvaluate.GENRE_WEAROFF[genre or -1] or 1
+	flags = flags or 0
+	if flags > 0 then
+		for flag, factor in pairs(AIEvaluate.FLAG_WEAROFF) do
+			if bitAnd(flags, flag) ~= 0 then mod = mod * factor end
+		end
+	end
+	return mod
+end
+
+
+-- share of its topicality a broadcast keeps: the higher its whole market
+-- quote (0..1), the more people saw it. 0.5 % keeps 0.67, 2 % 0.46, 5 %
+-- 0.27, 10 % 0.12, from 17 % nothing (wear 1). The AI used a fixed
+-- 28 % cut before (TOPICALITY_CUT), far too little for prime time.
+function AIEvaluate.TopicalityKeep(quote, wear)
+	local q = math.min(1, 1.25 * math.sqrt(math.max(0, quote or 0)))
+	local keepModifier = 1 - math.atan(3 * q) / math.atan(3)
+	local toCut = (1 - keepModifier) * AIEvaluate.WEAROFF_FACTOR * (wear or 1)
+	toCut = math.max(toCut, AIEvaluate.CUT_MIN_RELATIVE)
+	toCut = toCut * (1 - AIEvaluate.CUT_BASE) + AIEvaluate.CUT_BASE
+	toCut = math.max(AIEvaluate.CUT_MIN_ABSOLUTE, math.min(1, toCut))
+	return 1 - toCut
+end
+
+
+-- the share a broadcast of the licence keeps at that quote: TopicalityKeep
+-- with env.quoteCut, else the fixed cut (1 - TOPICALITY_CUT)
+function AIEvaluate.TopicalityKeepFor(env, licence, quote)
+	if not env.quoteCut or quote == nil then return 1 - AIEvaluate.TOPICALITY_CUT end
+	local wear = 1
+	if env.wearoff then wear = env.wearoff(licence) or 1 end
+	return AIEvaluate.TopicalityKeep(quote, wear)
+end
+
+
+
+-- trailers (TProgrammeData.AddTrailerEffect, config engineBalance): each
+-- trailer adds its slot's whole market quote x QUOTE_FACTOR x
+-- DIMINISHING^(trailers since the last broadcast) to the programme's
+-- trailer mod (at most MOD_MAX); the audience gets x (1 + 0.5 x mod); the
+-- mod loses DAILY_DECAY per 24 hours and resets when the programme airs.
+AIEvaluate.TRAILER_QUOTE_FACTOR = 2.25
+AIEvaluate.TRAILER_DIMINISHING = 0.85
+AIEvaluate.TRAILER_MOD_MAX = 1.0
+AIEvaluate.TRAILER_DAILY_DECAY = 0.22
+AIEvaluate.TRAILER_AUDIENCE_EFFECT = 0.5
+-- trailers promote own films running from this hour on (prime time) ...
+AIEvaluate.TRAILER_TARGET_FIRST_HOUR = 19
+-- ... within this many hours
+AIEvaluate.TRAILER_TARGET_HOURS = 36
+-- audience gain counted for the first prime-time run of a licence that
+-- gets planned trailers (licence worth): about two day-time trailers
+AIEvaluate.TRAILER_PLAN_GAIN = 0.08
+-- a trailer replaces a weak ad when it is worth this many times the ad
+AIEvaluate.TRAILER_AD_MARGIN = 1.5
+
+
+-- relative audience gain of the target broadcast from one more trailer
+-- now: slot quote (whole market, 0..1), trailers aired since its last
+-- broadcast, its current trailer mod (0..1), hours until it airs
+function AIEvaluate.TrailerGain(quote, airedBefore, currentMod, hoursUntil)
+	local mod = math.max(0, currentMod or 0)
+	local added = math.max(0, quote or 0) * AIEvaluate.TRAILER_QUOTE_FACTOR * AIEvaluate.TRAILER_DIMINISHING ^ math.max(0, airedBefore or 0)
+	local newMod = math.min(AIEvaluate.TRAILER_MOD_MAX, mod + added)
+	local decay = (1 - AIEvaluate.TRAILER_DAILY_DECAY) ^ (math.max(0, hoursUntil or 0) / 24)
+	return AIEvaluate.TRAILER_AUDIENCE_EFFECT * math.max(0, newMod - mod) * decay
+end
+
+
+-- money a trailer in a slot with that quote brings: the gain x the
+-- audience the target expects x money per viewer.
+-- target: {audience, airedBefore, mod, hoursUntil}
+function AIEvaluate.TrailerValue(quote, target, moneyPerViewer)
+	return AIEvaluate.TrailerGain(quote, target.airedBefore, target.mod, target.hoursUntil) * (target.audience or 0) * (moneyPerViewer or 0)
+end
+
+
+-- the target worth most for a trailer in a slot with that quote, and its
+-- value (nil without targets)
+function AIEvaluate.BestTrailerTarget(quote, targets, moneyPerViewer)
+	local best, bestValue = nil, nil
+	for _, target in ipairs(targets or {}) do
+		local value = AIEvaluate.TrailerValue(quote, target, moneyPerViewer)
+		if bestValue == nil or value > bestValue then best, bestValue = target, value end
+	end
+	return best, bestValue
+end
+
+
+-- whether a trailer of that value should replace an ad of that value
+-- (an ad that can run later in another slot is worth little here)
+function AIEvaluate.TrailerBeatsAd(trailerValue, adValue)
+	return (trailerValue or 0) > AIEvaluate.TRAILER_AD_MARGIN * math.max(0, adValue or 0)
+end
+
+
+
+-- a top film kept for a later prime-time slot: this share of what it is
+-- worth more there is subtracted from its score in an earlier slot (the
+-- slot then takes the next best film; the kept one is chosen later)
+AIEvaluate.HEAD_TO_HEAD_SHARE = 0.5
+
+-- score of a candidate in a slot: its value minus HEAD_TO_HEAD_SHARE of
+-- what it would be worth more in the best of the later slots (values
+-- there: laterValues). An opponent's typical strong hour lowers the value
+-- of that hour (opponent memory), so the film moves where he is weaker.
+function AIEvaluate.HeadToHeadScore(value, laterValues)
+	local bestLater = nil
+	for _, later in ipairs(laterValues or {}) do
+		if bestLater == nil or later > bestLater then bestLater = later end
+	end
+	if bestLater == nil or bestLater <= value then return value end
+	return value - AIEvaluate.HEAD_TO_HEAD_SHARE * (bestLater - value)
+end
+
+
+
+-- target groups of the audience (TVTTargetGroup IDs, without the genders)
+AIEvaluate.TARGET_GROUPS = { 1, 2, 4, 8, 16, 32, 64 }
+-- bounds of an opponent's profile ratio in one target group
+AIEvaluate.GROUP_PROFILE_MIN = 0.2
+AIEvaluate.GROUP_PROFILE_MAX = 3
+
+
+-- an opponent's habits (kept with the player's stats, plain numbers):
+-- habits[playerID] = { groups = {[hour + 1] = {ratio per target group}},
+-- genres = {[hour class] = {[genre] = weight}} }
+local function habitsOf(habits, playerID)
+	if habits[playerID] == nil then habits[playerID] = { groups = {}, genres = {} } end
+	local entry = habits[playerID]
+	if entry.groups == nil then entry.groups = {} end
+	if entry.genres == nil then entry.genres = {} end
+	return entry
+end
+
+
+-- Learns how the opponents' audience of a past hour splits over the
+-- target groups: each opponent's share of its audience in a group against
+-- the share all channels together had there (1 = like everyone, 2 = the
+-- group is twice as strong in its audience). Public: the statistics show
+-- the audience per channel and target group.
+-- env: me, getPastGroupAudience(playerID, day, hour, targetGroup) (< 0:
+-- not known). Returns false if nothing was learnt.
+function AIEvaluate.UpdateOpponentGroups(env, habits, day, hour)
+	local audiences = {}
+	local all, allTotal = {}, 0
+	for i = 1, #AIEvaluate.TARGET_GROUPS do all[i] = 0 end
+	for playerID = 1, 4 do
+		local values, sum, known = {}, 0, true
+		for i, group in ipairs(AIEvaluate.TARGET_GROUPS) do
+			local value = env.getPastGroupAudience(playerID, day, hour, group)
+			if value == nil or value < 0 then known = false; break end
+			values[i] = value
+			sum = sum + value
+		end
+		if known and sum > 0 then
+			audiences[playerID] = { values = values, sum = sum }
+			for i = 1, #values do all[i] = all[i] + values[i] end
+			allTotal = allTotal + sum
+		end
+	end
+	if allTotal <= 0 then return false end
+
+	local learnt = false
+	for playerID, audience in pairs(audiences) do
+		if playerID ~= env.me then
+			local groups = habitsOf(habits, playerID).groups
+			if groups[hour + 1] == nil then groups[hour + 1] = {} end
+			local profile = groups[hour + 1]
+			for i = 1, #AIEvaluate.TARGET_GROUPS do
+				local allShare = all[i] / allTotal
+				if allShare > 0.0001 then
+					local ratio = (audience.values[i] / audience.sum) / allShare
+					ratio = math.max(AIEvaluate.GROUP_PROFILE_MIN, math.min(AIEvaluate.GROUP_PROFILE_MAX, ratio))
+					local old = profile[i]
+					if old == nil then profile[i] = ratio else profile[i] = old + AIEvaluate.MEMORY_RATE * (ratio - old) end
+				elseif profile[i] == nil then
+					profile[i] = 1
+				end
+			end
+			learnt = true
+		end
+	end
+	return learnt
+end
+
+
+-- the learnt profile ratios (list per target group) of an opponent at
+-- that hour, nil if unknown. env.habits
+function AIEvaluate.OpponentGroupProfile(env, playerID, hour)
+	local habits = env.habits and env.habits[playerID]
+	local profile = habits and habits.groups and habits.groups[hour + 1]
+	if profile == nil or #profile < #AIEvaluate.TARGET_GROUPS then return nil end
+	return profile
+end
+
+
+-- an opponent's attraction per target group at that hour: his estimated
+-- strength x his profile ratio (limited to 0..1), nil without a profile
+function AIEvaluate.OpponentGroupStrengths(env, playerID, hour)
+	local profile = AIEvaluate.OpponentGroupProfile(env, playerID, hour)
+	if profile == nil then return nil end
+	local strength = AIEvaluate.EstimateOpponentStrength(env, playerID, hour)
+	local result = {}
+	for i = 1, #AIEvaluate.TARGET_GROUPS do
+		result[i] = math.max(0, math.min(1, strength * profile[i]))
+	end
+	return result
+end
+
+
+-- how much the opponents crowd each target group at that hour: the mean
+-- of their profile ratios (1 = average, > 1 crowded). nil without any
+-- opponent profile.
+function AIEvaluate.GroupCrowding(env, hour)
+	local sums, count = {}, 0
+	for i = 1, #AIEvaluate.TARGET_GROUPS do sums[i] = 0 end
+	for playerID = 1, 4 do
+		if playerID ~= env.me then
+			local profile = AIEvaluate.OpponentGroupProfile(env, playerID, hour)
+			if profile ~= nil then
+				for i = 1, #AIEvaluate.TARGET_GROUPS do sums[i] = sums[i] + profile[i] end
+				count = count + 1
+			end
+		end
+	end
+	if count == 0 then return nil end
+	for i = 1, #sums do sums[i] = sums[i] / count end
+	return sums
+end
+
+
+-- weight of niche choices: the Specialist builds on them most
+AIEvaluate.NICHE_WEIGHT = 0.3
+AIEvaluate.NICHE_STYLE_MAIN = 1.0
+AIEvaluate.NICHE_STYLE_SECONDARY = 0.5
+AIEvaluate.NICHE_STYLE_OTHER = 0.25
+AIEvaluate.NICHE_MIN = 0.9
+AIEvaluate.NICHE_MAX = 1.15
+
+function AIEvaluate.NicheStyleWeight(personality)
+	if personality == nil then return AIEvaluate.NICHE_STYLE_OTHER end
+	if personality.mainStyle == "Specialist" then return AIEvaluate.NICHE_STYLE_MAIN end
+	if personality.secondaryStyle == "Specialist" then return AIEvaluate.NICHE_STYLE_SECONDARY end
+	return AIEvaluate.NICHE_STYLE_OTHER
+end
+
+
+-- value factor of a programme by how the opponents crowd its audience's
+-- target groups: an audience in groups they leave free counts more (the
+-- engine splits each group among the channels in it, image is won per
+-- group by quote rank, target group ads find their audience), one in
+-- crowded groups less. crowding: GroupCrowding; groupShares: own audience
+-- share per target group (sum 1). A weight, bounded.
+function AIEvaluate.NicheFactor(crowding, groupShares, personality)
+	if crowding == nil or groupShares == nil then return 1 end
+	local niche = 0
+	for i = 1, #AIEvaluate.TARGET_GROUPS do
+		niche = niche + (groupShares[i] or 0) * (1 - (crowding[i] or 1))
+	end
+	local factor = 1 + AIEvaluate.NICHE_WEIGHT * AIEvaluate.NicheStyleWeight(personality) * niche
+	return math.max(AIEvaluate.NICHE_MIN, math.min(AIEvaluate.NICHE_MAX, factor))
+end
+
+
+-- hour classes (as TaskMovieDistributor.SlotClasses): night 0-5, morning
+-- 6-11, afternoon 12-16, early evening 17-19, prime time 20-23
+function AIEvaluate.HourClass(hour)
+	if hour < 6 then return 1 end
+	if hour < 12 then return 2 end
+	if hour < 17 then return 3 end
+	if hour < 20 then return 4 end
+	return 5
+end
+AIEvaluate.PRIME_CLASS = 5
+
+-- genre habits: each new observation of an hour class weighs the older
+-- ones down by this; tiny weights are dropped (the table stays small)
+AIEvaluate.GENRE_HABIT_KEEP = 0.97
+AIEvaluate.GENRE_HABIT_DROP = 0.01
+
+
+-- remembers the genre an opponent aired at a past hour (public: it was on
+-- TV); genre < 0 (outage, infomercial) is not counted
+function AIEvaluate.RecordOpponentGenre(habits, playerID, hour, genre)
+	if genre == nil or genre < 0 then return end
+	local genres = habitsOf(habits, playerID).genres
+	local class = AIEvaluate.HourClass(hour)
+	if genres[class] == nil then genres[class] = {} end
+	local weights = genres[class]
+	for key, weight in pairs(weights) do
+		weight = weight * AIEvaluate.GENRE_HABIT_KEEP
+		if weight < AIEvaluate.GENRE_HABIT_DROP then weights[key] = nil else weights[key] = weight end
+	end
+	weights[genre] = (weights[genre] or 0) + 1
+end
+
+
+-- share (0..1) of the opponents' broadcasts in the hour class that had
+-- that genre (nil without observations). me: own playerID (skipped)
+function AIEvaluate.OpponentGenreShare(habits, me, genre, class)
+	local sum, genreSum = 0, 0
+	for playerID, entry in pairs(habits or {}) do
+		if playerID ~= me and entry.genres ~= nil and entry.genres[class] ~= nil then
+			for key, weight in pairs(entry.genres[class]) do
+				sum = sum + weight
+				if key == genre then genreSum = genreSum + weight end
+			end
+		end
+	end
+	if sum <= 0 then return nil end
+	return genreSum / sum
+end
+
+
+-- a genre the opponents air a lot in prime time wears off for everyone
+-- (genre popularity falls with every broadcast of any channel) and meets
+-- them head-on: licences of it are worth less, rare genres a bit more.
+-- Up to this share of the opponents' prime time counts as normal.
+AIEvaluate.GENRE_CROWD_FREE = 0.15
+AIEvaluate.GENRE_CROWD_WEIGHT = 0.5
+AIEvaluate.GENRE_CROWD_MIN = 0.85
+AIEvaluate.GENRE_CROWD_MAX = 1.05
+
+-- licence worth factor of the genre (1 without observations)
+function AIEvaluate.GenreCrowdFactor(habits, me, genre, personality)
+	local share = AIEvaluate.OpponentGenreShare(habits, me, genre, AIEvaluate.PRIME_CLASS)
+	if share == nil then return 1 end
+	local factor = 1 - AIEvaluate.GENRE_CROWD_WEIGHT * AIEvaluate.NicheStyleWeight(personality) * (share - AIEvaluate.GENRE_CROWD_FREE)
+	return math.max(AIEvaluate.GENRE_CROWD_MIN, math.min(AIEvaluate.GENRE_CROWD_MAX, factor))
+end
+
+
+
+-- experience: actual / expected audience of the own broadcasts per genre,
+-- hour class and target group, on top of the hourly correction
+-- (AudienceCorrection). experience[genre][class] = {n = observations,
+-- f = {total, factor per target group (TARGET_GROUPS order)}} - plain
+-- numbers, kept with the player (saved), bounded in size (genres x 5
+-- classes x 8 values) and in value.
+AIEvaluate.EXPERIENCE_RATE = 0.15
+AIEvaluate.EXPERIENCE_MIN = 0.5
+AIEvaluate.EXPERIENCE_MAX = 2
+AIEvaluate.EXPERIENCE_MIN_OBSERVATIONS = 3
+
+
+-- learns from one broadcast. expected/actual: {total, per target group}
+-- (audiences; expected = the corrected prediction). Returns the entry.
+function AIEvaluate.LearnExperience(experience, genre, hour, expected, actual)
+	if genre == nil or expected == nil or actual == nil then return nil end
+	local class = AIEvaluate.HourClass(hour)
+	if experience[genre] == nil then experience[genre] = {} end
+	local entry = experience[genre][class]
+	if entry == nil then
+		entry = { n = 0, f = {} }
+		experience[genre][class] = entry
+	end
+	for i = 1, #AIEvaluate.TARGET_GROUPS + 1 do
+		local e, a = expected[i], actual[i]
+		if e ~= nil and a ~= nil and e > 0 and a >= 0 then
+			local ratio = math.max(AIEvaluate.EXPERIENCE_MIN, math.min(AIEvaluate.EXPERIENCE_MAX, a / e))
+			local old = entry.f[i] or 1
+			entry.f[i] = old + AIEvaluate.EXPERIENCE_RATE * (ratio - old)
+		end
+	end
+	entry.n = (entry.n or 0) + 1
+	return entry
+end
+
+
+-- the learnt correction for a broadcast of the genre at that hour: index
+-- 1 = total, 2.. = target groups (TARGET_GROUPS order); 1 until there are
+-- EXPERIENCE_MIN_OBSERVATIONS observations
+function AIEvaluate.ExperienceFactor(experience, genre, hour, index)
+	if experience == nil or genre == nil then return 1 end
+	local byClass = experience[genre]
+	local entry = byClass and byClass[AIEvaluate.HourClass(hour)]
+	if entry == nil or (entry.n or 0) < AIEvaluate.EXPERIENCE_MIN_OBSERVATIONS then return 1 end
+	return entry.f[index or 1] or 1
 end

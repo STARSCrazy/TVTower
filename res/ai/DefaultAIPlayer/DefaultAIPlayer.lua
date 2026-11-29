@@ -442,6 +442,7 @@ function DefaultAIPlayer:OnPlayerGoesBankrupt(playerID)
 
 	-- forget what we learnt about the old channel
 	self.Stats:GetOpponentMemory()[playerID] = nil
+	self.Stats:GetOpponentHabits()[playerID] = nil
 end
 
 
@@ -685,6 +686,14 @@ function BusinessStats:GetOpponentMemory()
 	return self.opponentStrength
 end
 
+
+-- opponent habits (target group profile per hour, genres per hour class;
+-- AIEvaluate.UpdateOpponentGroups), created for old savegames without them
+function BusinessStats:GetOpponentHabits()
+	if self.opponentHabits == nil then self.opponentHabits = {} end
+	return self.opponentHabits
+end
+
 function BusinessStats:OnDayBegins()
 	self.Audience:Adjust()
 	self.SpotProfit:Adjust()
@@ -735,7 +744,7 @@ function BusinessStats:ReadStats()
 			-- how well did we predict this hour?
 			local task = player.TaskList[_G["TASK_SCHEDULE"]]
 			if task ~= nil and task.TrackPredictionAccuracy ~= nil then
-				task:TrackPredictionAccuracy(TVT.GetDay(), hour, currentAudience)
+				task:TrackPredictionAccuracy(TVT.GetDay(), hour, currentAudience, currentAudienceResult.Audience)
 			end
 
 			-- learn the opponents' strength from the audience of the
@@ -789,6 +798,20 @@ function BusinessStats:LearnOpponentStrength(day, hour)
 	if AIEvaluate.UpdateOpponentMemory(env, self:GetOpponentMemory(), fixedDay, fixedHour) then
 		-- predictions for that hour used the old estimate
 		TaskSchedule.ForgetPredictions(nil, fixedHour)
+	end
+	-- habits from the public statistics: target groups and genres
+	local skill = getAIPlayer().Skill
+	local habits = self:GetOpponentHabits()
+	if AISkill.Uses(skill, "useOpponentGroups") or AISkill.Uses(skill, "useNiche") then
+		env.getPastGroupAudience = function(playerID, d, h, group) return TVT.GetPastAudienceTargetGroup(playerID, d, h, group) end
+		AIEvaluate.UpdateOpponentGroups(env, habits, fixedDay, fixedHour)
+	end
+	if TVT.GetPastProgrammeGenre ~= nil then
+		for playerID = 1, 4 do
+			if playerID ~= TVT.ME then
+				AIEvaluate.RecordOpponentGenre(habits, playerID, fixedHour, TVT.GetPastProgrammeGenre(playerID, fixedDay, fixedHour))
+			end
+		end
 	end
 	-- the programme of that hour lost topicality
 	local programme = MY.GetProgrammePlan().GetProgramme(fixedDay, fixedHour)

@@ -1178,6 +1178,33 @@ endrem
 	End Method
 
 
+	'returns the programme audience of the player in the given target
+	'group (TVTTargetGroup ID, both genders) in a past hour (as the
+	'statistics show it per target group), 0 if nothing was broadcasted
+	'or -1 if the hour is not over yet
+	Method GetPastAudienceTargetGroup:Int(playerID:Int, day:Int, hour:Int, targetGroup:Int)
+		If Not _IsPastAudienceHour(playerID, day, hour) Then Return -1
+
+		Local result:TAudienceResultBase = _GetPastAudienceResult(playerID, day, hour)
+		If Not result Then Return 0
+		Return Int(result.audience.GetTotalValue(targetGroup))
+	End Method
+
+
+	'returns the main genre of the programme the player broadcasted in a
+	'past hour (what viewers saw on that channel), -1 if there was none
+	'(outage, infomercial) or the hour is not over yet
+	Method GetPastProgrammeGenre:Int(playerID:Int, day:Int, hour:Int)
+		If Not _IsPastAudienceHour(playerID, day, hour) Then Return -1
+
+		Local result:TAudienceResultBase = _GetPastAudienceResult(playerID, day, hour)
+		If Not result Or result.broadcastOutage Then Return -1
+		Local programme:TProgramme = TProgramme(result.broadcastMaterial)
+		If Not programme Or Not programme.data Then Return -1
+		Return programme.data.GetGenre()
+	End Method
+
+
 	Method _IsPastAudienceHour:Int(playerID:Int, day:Int, hour:Int) {_private}
 		If playerID < 1 Or playerID > GetPlayerBaseCollection().GetCount() Then Return False
 		If hour < 0 Or hour > 23 Then Return False

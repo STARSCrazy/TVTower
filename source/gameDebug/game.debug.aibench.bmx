@@ -590,6 +590,38 @@ Type TAIBench
 			stream.WriteLine(",".Join(fields))
 		Next
 		stream.Close()
+
+		WriteDecisionRows(day)
+	End Method
+
+
+	'decision statistics of the current AI (aiData "decisionStats" =
+	'"key=value;key=value", counters since the game start): one row per
+	'player and key in <outCsv without .csv>.decisions.csv
+	Method WriteDecisionRows(day:Int)
+		Local uri:String = outCsv
+		If uri.ToLower().EndsWith(".csv") Then uri = uri[.. uri.length - 4]
+		uri :+ ".decisions.csv"
+		Local stream:TStream
+		For Local i:Int = 0 Until 4
+			Local player:TPlayer = GetPlayer(i + 1)
+			If Not player.aiData Then Continue
+			Local stats:String = player.aiData.GetString("decisionStats", "")
+			If Not stats Then Continue
+			If Not stream
+				Local isNew:Int = FileType(uri) <> FILETYPE_FILE
+				If isNew Then stream = WriteStream(uri) Else stream = AppendStream(uri)
+				If Not stream Then Return
+				If isNew Then stream.WriteLine("run,day,player,script,skill,styles,key,value")
+			EndIf
+			Local usedStyles:String = player.aiData.GetString("profileStyles", "-")
+			Local prefix:String = run + "," + day + "," + (i + 1) + "," + CsvText(names[i]) + "," + player.GetAISkillGUID().ToLower() + "," + CsvText(usedStyles) + ","
+			For Local entry:String = EachIn stats.Split(";")
+				Local parts:String[] = entry.Split("=")
+				If parts.length = 2 And parts[0].Trim() Then stream.WriteLine(prefix + CsvText(parts[0].Trim()) + "," + parts[1].Trim())
+			Next
+		Next
+		If stream Then stream.Close()
 	End Method
 
 
