@@ -65,8 +65,11 @@ end
 -- of it, normal most (no planned audience flow, no head-to-head check),
 -- easy little (trailers for the next prime-time film only).
 AISkill.PRESETS = {
+	-- easy plays with all features (slot improvement, ads, stations by
+	-- return); it is weaker only by its decisions: slow thinking, noisy
+	-- priorities, mistakes and little game knowledge
 	easy   = { brainSpeed = {3, 3}, startTaskAtPriority = 22, priorityNoise = 0.35, planDays = 1, mistakeRate = 0.25,
-	           useSlotImprovement = false, useROIExpansion = false, useAdAssignment = false,
+	           useSlotImprovement = true, useROIExpansion = true, useAdAssignment = true,
 	           useTopicalityCut = false, useNewsSequence = false, useOpponentGroups = false, useNiche = false,
 	           useTrailerPlan = true, useExperience = false, useAudienceFlow = false, useHeadToHead = false },
 	-- today's AI: BrainSpeed 4-6, threshold 19, noise 0.75-1.25
