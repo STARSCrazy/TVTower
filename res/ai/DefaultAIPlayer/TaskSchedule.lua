@@ -1016,6 +1016,15 @@ end
 
 -- whether the ad spots planned before the slot complete the contract: the
 -- engine then removes its planned infomercials (outage in that hour)
+-- whether an infomercial of the contract is planned from now on (next
+-- two days, programme slots)
+function TaskSchedule:HasPlannedInfomercial(contract)
+	local day, hour = TVT.GetDay(), TVT.GetDayHour()
+	local count = TVT.of_GetBroadcastMaterialProgrammedCountInTimeSpan(contract, TVT.Constants.BroadcastMaterialType.PROGRAMME, day, hour, day + 2, 23)
+	return count ~= nil and count > 0
+end
+
+
 -- planned ads changed: the ContractEndsBefore results are outdated
 function TaskSchedule.ForgetContractEnds()
 	contractEnds = { key = nil, byKey = {} }
@@ -2496,6 +2505,10 @@ function JobAdSchedule:AssignContracts(broadcastSlots, planHours, currentHour)
 			before = plan.GetAdvertisementsPlanned(contract, contract.GetDaySigned(), 0, beforeDay, beforeHour, 1)
 		end
 		local open = contract.GetSpotCount() - before
+		-- an infomercial of the contract planned ahead: completing the
+		-- contract before it would make the engine remove it (outage),
+		-- so one spot stays open
+		if open > 0 and self.Task:HasPlannedInfomercial(contract) then open = open - 1 end
 		if open > 0 then
 			local spotCount = math.max(1, contract.GetSpotCount())
 			table.insert(contracts, {
