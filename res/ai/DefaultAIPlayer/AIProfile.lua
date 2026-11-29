@@ -212,7 +212,7 @@ AIProfile.WEIGHT_RANGE = {0.3, 2.0}
 
 AIProfile.STYLE_PRESETS = {
 	-- good reputation, culture, little trash/erotic, early Betty
-	Image = { profitImage = 85, expansionDrive = 5, aggression = 1, production = 4,
+	Image = { profitImage = 75, expansionDrive = 5, aggression = 1, production = 4,
 		genreWeights = { [GENRE.Documentary] = 1.3, [GENRE.History] = 1.2, [GENRE.Drama] = 1.15,
 			[GENRE.Monumental] = 1.15, [GENRE.Feature] = 1.25, [GENRE.Show_Politics] = 1.2,
 			[GENRE.Event_Politics] = 1.15, [GENRE.Erotic] = 0.5, [GENRE.Horror] = 0.8,

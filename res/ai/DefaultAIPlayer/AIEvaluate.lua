@@ -1186,7 +1186,7 @@ AIEvaluate.CREDIT_OPERATING_RESERVE = 400000
 AIEvaluate.CREDIT_STEP = 10000
 -- days a station purchase is rated for by phase: early stations pay
 -- longer (and before opponents share the area)
-AIEvaluate.STATION_DAYS = { early = 28, mid = 21, late = 14 }
+AIEvaluate.STATION_DAYS = { early = 35, mid = 28, late = 21 }
 
 
 -- credit to take now (0 = none): only to pay planned purchases with a
