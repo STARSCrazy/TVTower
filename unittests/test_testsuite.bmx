@@ -4,6 +4,7 @@ Include "test_broadcast_sequence.bmx"
 Include "test_broadcast_sequence_calculation.bmx"
 Include "test_programmes.bmx"
 Include "test_classicmode.bmx"
+Include "test_balance.bmx"
 Include "test_luaai.bmx"
 Include "test_aiengine.bmx"
 'TODO(classic-mode): outdated, see commit

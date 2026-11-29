@@ -439,19 +439,29 @@ Type TProgramme Extends TBroadcastMaterialDefaultImpl {_exposeToLua="selected"}
 	'generate average of all flags
 	Method GetFlagsTargetGroupMod:SAudience() override
 		Local definitions:TGenreDefinitionBase[] = _GetFlagDefinitions()
-		Local audienceMod:SAudience = New SAudience(1, 1)
+		Local mods:SAudience[] = New SAudience[definitions.length]
+		For Local i:Int = 0 Until definitions.length
+			mods[i] = GetFlagTargetGroupMod(definitions[i])
+		Next
 
-		If definitions.length > 0
-			For Local definition:TMovieFlagDefinition = EachIn definitions
-				audienceMod.Multiply( GetFlagTargetGroupMod(definition) )
-			Next
-			audienceMod.Divide(definitions.length)
+		Return AverageFlagTargetGroupMods(mods)
+	End Method
 
-			audienceMod.CutBorders(0.0, 2.0)
-		EndIf
+
+	'average (per target group) of the given flag mods, clamped to 0..2;
+	'no flags = neutral 1.0
+	Function AverageFlagTargetGroupMods:SAudience(mods:SAudience[])
+		If mods.length = 0 Then Return New SAudience(1, 1)
+
+		Local audienceMod:SAudience = New SAudience(0, 0)
+		For Local i:Int = 0 Until mods.length
+			audienceMod.Add( mods[i] )
+		Next
+		audienceMod.Divide(mods.length)
+		audienceMod.CutBorders(0.0, 2.0)
 
 		Return audienceMod
-	End Method
+	End Function
 
 
 	'override
