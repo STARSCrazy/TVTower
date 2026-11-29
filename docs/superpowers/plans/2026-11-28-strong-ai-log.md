@@ -450,3 +450,46 @@ Logging-Kopien außerhalb des Repos, 8 Spiele × 14 Tage. Pro Stunde mitgeschrie
   - Die Sendeplanung kostet laut Profil gleich viel wie bei task5.
   - Die Mehrkosten liegen in Bewertung, Kauf-Env und Verkaufsprüfung. Sie wachsen mit dem Bestand: 108 Lizenzen gegen 75.
 - **Hart an Tag 7:** weiterhin signifikant hinter normal.
+
+## Task 6, Korrekturrunde 4: Rechenzeit
+
+**Ursache**
+
+- Eine Zuschauerprognose kostet rund 0,115 ms. Kauf, Auktion und Archiv machten davon 300 bis 350 am Tag.
+- Jedes Angebot wurde bei jedem Besuch bewertet, auch wenn es gar nicht bezahlbar war: rund 450 Bewertungen am Tag.
+- Die Sendeplanung las bei jedem ihrer zwei Dutzend Besuche jede Lizenz mit etwa zwanzig Engine-Aufrufen neu. Das wächst mit dem Bestand.
+
+**Änderungen** (Entscheidungen bleiben gleich)
+
+- Slotwerte, erlaubte Sendezeiten und eingelesene Lizenzen bleiben pro Lizenz und Tag erhalten. Neu gelesen wird, wenn sich Aktualität, maximale Aktualität, Qualität, Preis oder Ausstrahlungszahl ändern.
+- Angebote und Auktionen werden nur bewertet, wenn Kauf oder Gebot gerade möglich sind (Budget, Höchstpreis, Geldreserve, Wartezeit für Gebote).
+- Profilgewichte einmal pro Bewertungsumgebung statt viermal pro Programmwert.
+- Prognose: Gegnerstärken nur bei Änderung an die Engine, keine Statistikabfrage für künftige Slots.
+- Eine Bestandsobergrenze war nicht nötig.
+- **Mitternachtsboden:** Im Notfall bleibt der bis Mitternacht fällige Anteil der Fixkosten liegen (bis 7 Uhr nichts, danach wachsend).
+
+**Nachweis gleicher Entscheidungen**
+
+- Lizenzwert alt gegen neu: 3000 Zufallsfälle, bitgleich.
+- In echten Spielen mitgeprüft: 49.916 Prognosen, 247.459 behaltene Lizenzen, 1.201.767 behaltene Startzeitprüfungen, keine Abweichung.
+- Eine seltene Ausnahme: Steigt das Geld zwischen Bewertung und Kauf, kommt eine spät bewertete Lizenz zuletzt statt nach Wert an die Reihe.
+
+**Tests**
+
+- 12 neue Tests. RED: 4 und 7 fehlgeschlagen.
+- GREEN: 53 Tests, 0 fehlgeschlagen. BlitzMax: 110 Tests, davon 11 alte Fehler.
+
+**Profil** (Runde 3 gegen Runde 4 im selben Spiel, ms pro Spieltag, Tag 22 bis 28)
+
+- Gesamt 561 → 481 (−14 %). Bewertungen 450 → 41 am Tag. Sendeplanung 168 → 133.
+
+**Serien** (Commit 17d97e25, keine Abstürze, keine Pleiten)
+
+| Vergleich | Score Tag 14 | Score Tag 28 | aiTickMs Tag 14 | aiTickMs Tag 28 |
+|---|---|---|---|---|
+| gegen task5, 24 × 28 | −0,025, nicht signifikant | +0,278, signifikant | −1,9 % | **+4,3 %** (Ziel höchstens +20 %) |
+| gegen Referenz, 24 × 28 | −0,074, nicht signifikant | +0,309, nicht signifikant | +5,6 % | +12,2 % |
+| hart gegen normal, 24 × 14 | Tag 7: −0,187, nicht signifikant | Tag 14: −0,214, nicht signifikant | Tag 7: +3,5 % | Tag 14: +3,4 % |
+
+- Hart gegen normal: 23 gültige Läufe, ein Lauf hing in der Engine.
+- Hart liegt an Tag 7 nicht mehr signifikant zurück.
