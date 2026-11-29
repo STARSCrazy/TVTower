@@ -119,15 +119,20 @@ function Test_TargetGroupContractTakenWhenFeasible()
 	local plain = newContract({ id = 1, profit = 30000, minAudience = 100000 })
 	local teens = newContract({ id = 2, profit = 39000, minAudience = 20000, targetGroup = TG_TEENAGERS })
 
+	local function acceptable(contract, slots)
+		local value, fail = AIEvaluate.ContractValue(env, contract, slots, p, newSkill(true))
+		return AIEvaluate.OfferAcceptable({ value = value, fail = fail }, p, false, 0), value
+	end
+
 	local teensWatch = slotsOf(24, 200000, { [TG_TEENAGERS] = 30000 })
-	local ranked = TaskAdAgency.RankOffers(env, { plain, teens }, teensWatch, p, newSkill(true))
-	LuaTest.AssertEquals(2, #ranked, "both are worth signing")
-	LuaTest.AssertEquals(teens, ranked[1].contract, "target group contract first")
+	local plainOk = acceptable(plain, teensWatch)
+	local teensOk, teensValue = acceptable(teens, teensWatch)
+	assert(plainOk and teensOk, "both are worth signing")
+	assert(teensValue > select(2, acceptable(plain, teensWatch)), "target group contract worth more")
 
 	local noTeens = slotsOf(24, 200000, { [TG_TEENAGERS] = 8000 })
-	ranked = TaskAdAgency.RankOffers(env, { plain, teens }, noTeens, p, newSkill(true))
-	LuaTest.AssertEquals(1, #ranked, "unreachable target group dropped")
-	LuaTest.AssertEquals(plain, ranked[1].contract, "plain contract stays")
+	assert(acceptable(plain, noTeens), "plain contract stays")
+	assert(not acceptable(teens, noTeens), "unreachable target group dropped")
 
 	-- a Specialist of the group values the contract more (a weight)
 	local specialist = personalityWithRisk(5)

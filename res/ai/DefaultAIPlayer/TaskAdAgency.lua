@@ -136,25 +136,6 @@ end
 
 
 
--- the offers worth signing by AIEvaluate.ContractValue, best value per
--- spot first: list of {contract, value, fail}. Offers whose value is not
--- positive are dropped (special contracts the slots cannot carry, target
--- groups that do not watch); in a crisis also risky ones.
-function TaskAdAgency.RankOffers(env, offers, slots, personality, skill)
-	local ranked = {}
-	for _, contract in pairs(offers) do
-		if contract ~= nil then
-			local value, fail = AIEvaluate.ContractValue(env, contract, slots, personality, skill)
-			if value > 0 and (not env.crisis or fail <= AIEvaluate.CrisisMaxFail(personality)) then
-				table.insert(ranked, { contract = contract, value = value, fail = fail })
-			end
-		end
-	end
-	table.sort(ranked, function(a, b) return a.value > b.value end)
-	return ranked
-end
-
-
 -- whether offers are chosen by AIEvaluate.ContractValue (skill switch)
 function TaskAdAgency.UsesContractValue()
 	local player = getPlayer()
@@ -617,14 +598,14 @@ function SignRequisitedContracts:SignMatchingContracts(requisition, guessedAudie
 		-- value mode: target group/genre/flag contracts are judged by their
 		-- value (feasible in the own slots or not) instead of being skipped
 		local rated = self.useValue and self.Task:OfferValue(adContract)
+		local offerOk, offerReason
+		if rated then offerOk, offerReason = AIEvaluate.OfferAcceptable(rated, self.Player.Personality, self.Task.crisis, spotsLeft) end
 
 		--self:LogInfo("considering " .. adContract.getTitle() .. " " .. adContract.GetMinAudience(TVT.ME))
 		if tooLow == true then
 			self:LogDebug("ignoring fallback requisition for audience".. audienceTotal)
-		elseif rated and (rated.value <= 0 or (self.Task.crisis and rated.fail > AIEvaluate.CrisisMaxFail(self.Player.Personality))) then
-			self:LogDebug("ignoring contract without value: " .. adContract.GetTitle())
-		elseif rated and spotsLeft > 0 and rated.fail > AIEvaluate.SurplusFailLimit(self.Player.Personality, spotsLeft) then
-			self:LogDebug("ignoring contract: surplus spots too risky")
+		elseif rated and not offerOk then
+			self:LogDebug("ignoring contract (" .. tostring(offerReason) .. "): " .. adContract.GetTitle())
 		elseif targetGroup == 1 and not rated then
 			self:LogDebug("ignoring children contract")
 		elseif targetGroup == 32 and not rated and (veryhard == true or spotCount > 2 or spotsLeft > 0) then
@@ -841,7 +822,7 @@ function SignContracts:ShouldSignContract(contract)
 	-- value mode: a "good" contract is one with value and little risk
 	-- (also target group/genre/flag contracts the slots can carry)
 	local rated = TaskAdAgency.UsesContractValue() and self.Task:OfferValue(contract)
-	if rated and (rated.value <= 0 or rated.fail > AIEvaluate.GoodContractFailLimit(self.player.Personality, AIEvaluate.InCrisis(self.player))) then
+	if rated and not AIEvaluate.GoodOffer(rated, self.player.Personality, AIEvaluate.InCrisis(self.player)) then
 		return 0
 	end
 

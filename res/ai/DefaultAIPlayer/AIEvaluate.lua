@@ -871,6 +871,29 @@ function AIEvaluate.SurplusFailLimit(personality, surplusSpots)
 end
 
 
+-- the one signing rule for a rated offer (rated: {value, fail} of
+-- ContractValue): the value must be positive, in a crisis the failure
+-- chance within CrisisMaxFail, and with surplus spots (more spots than a
+-- requisition needs) within SurplusFailLimit. Returns ok, reason.
+function AIEvaluate.OfferAcceptable(rated, personality, crisis, surplusSpots)
+	if rated == nil then return false, "not rated" end
+	if rated.value <= 0 then return false, "no value" end
+	if crisis and rated.fail > AIEvaluate.CrisisMaxFail(personality) then return false, "crisis risk" end
+	if (surplusSpots or 0) > 0 and rated.fail > AIEvaluate.SurplusFailLimit(personality, surplusSpots) then
+		return false, "surplus spots too risky"
+	end
+	return true
+end
+
+
+-- a rated offer is a "good" contract (signed without need): positive
+-- value and a failure chance within GoodContractFailLimit
+function AIEvaluate.GoodOffer(rated, personality, crisis)
+	if rated == nil then return false end
+	return rated.value > 0 and rated.fail <= AIEvaluate.GoodContractFailLimit(personality, crisis)
+end
+
+
 -- percent chance to sign a hard contract with a surplus spot
 function AIEvaluate.RiskSignChance(personality)
 	local risk = (personality and personality.risk) or 5

@@ -305,9 +305,21 @@ function Test_CrisisRiskTolerance()
 	local medium = contract(90000)
 	local _, fail = AIEvaluate.ContractValue({ me = 1 }, medium, slots, personalityRisk(5))
 	assert(fail > 0.1 and fail < 0.3, "medium risk: " .. fail)
-	local env = { me = 1, crisis = true }
-	LuaTest.AssertEquals(1, #TaskAdAgency.RankOffers(env, { medium }, slots, personalityRisk(8), nil), "risky takes it in a crisis")
-	LuaTest.AssertEquals(0, #TaskAdAgency.RankOffers(env, { medium }, slots, personalityRisk(3), nil), "cautious does not")
+	local function accepted(risk)
+		local p = personalityRisk(risk)
+		local value, fail = AIEvaluate.ContractValue({ me = 1, crisis = true }, medium, slots, p)
+		return AIEvaluate.OfferAcceptable({ value = value, fail = fail }, p, true, 0)
+	end
+	assert(accepted(8), "risky takes it in a crisis")
+	assert(not accepted(3), "cautious does not")
+	-- the same rule outside a crisis, and with surplus spots
+	local value, fail = AIEvaluate.ContractValue({ me = 1 }, medium, slots, personalityRisk(5))
+	assert(AIEvaluate.OfferAcceptable({ value = value, fail = fail }, personalityRisk(5), false, 0), "no crisis: taken")
+	assert(not AIEvaluate.OfferAcceptable({ value = value, fail = 0.2 }, personalityRisk(5), false, 3), "surplus spots too risky")
+	assert(not AIEvaluate.OfferAcceptable({ value = 0, fail = 0 }, personalityRisk(5), false, 0), "no value")
+	assert(not AIEvaluate.OfferAcceptable(nil, personalityRisk(5), false, 0), "not rated")
+	assert(not AIEvaluate.GoodOffer({ value = 1, fail = 0.5 }, personalityRisk(5), false), "good: too risky")
+	assert(AIEvaluate.GoodOffer({ value = 1, fail = 0.05 }, personalityRisk(5), false), "good: safe")
 end
 
 
