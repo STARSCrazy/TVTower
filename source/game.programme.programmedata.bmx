@@ -259,6 +259,7 @@ Type TProgrammeDataCollection Extends TGameObjectCollection
 		For Local data:TProgrammeData = EachIn entries.Values()
 			data.RefreshTopicality()
 			data.RefreshTrailerTopicality()
+			data.DecayTrailerMods()
 		Next
 	End Method
 
@@ -1802,6 +1803,31 @@ Type TProgrammeData Extends TBroadcastMaterialSource {_exposeToLua}
 	Method RemoveTrailerMod:Int(playerID:Int)
 		If playerID <= 0 Or playerID > Self.trailerMods.length Then Return False
 		Self.trailerMods[playerID-1] = Null
+	End Method
+
+
+	'a trailer for this programme was aired by the given player:
+	'gain = whole market quote * quoteFactor * diminishing^(trailers
+	'aired before since the last broadcast), mod capped at trailerModMax
+	Method AddTrailerEffect(playerID:Int, wholeMarketQuote:TAudience)
+		If playerID <= 0 Or playerID > TVTPlayerCount Or Not wholeMarketQuote Then Return
+
+		Local airedBefore:Int = GetTimesTrailerAiredSinceLastBroadcast(playerID)
+		SetTimesTrailerAiredSinceLastBroadcast(airedBefore + 1, playerID)
+
+		Local effectiveness:Float = TGameBalance.trailerQuoteFactor * Float(TGameBalance.trailerDiminishing ^ airedBefore)
+		Local trailerMod:TAudience = GetTrailerMod(playerID, True)
+		trailerMod.Add( wholeMarketQuote.Copy().Multiply(effectiveness) )
+		trailerMod.CutBorders(0.0, TGameBalance.trailerModMax)
+	End Method
+
+
+	'trailer effects fade each day (people forget the trailer)
+	Method DecayTrailerMods()
+		Local keep:Float = 1.0 - TGameBalance.trailerDailyDecay
+		For Local trailerMod:TAudience = EachIn trailerMods
+			trailerMod.Multiply(keep)
+		Next
 	End Method
 
 

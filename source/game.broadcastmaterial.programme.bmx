@@ -233,18 +233,10 @@ Type TProgramme Extends TBroadcastMaterialDefaultImpl {_exposeToLua="selected"}
 		'is only send during one block
 		data.CutTrailerTopicality(GetTrailerTopicalityCutModifier( audienceResult.GetWholeMarketAudienceQuotePercentage() ))
 		data.trailerAired:+1
-		data.SetTimesTrailerAiredSinceLastBroadcast( data.GetTimesTrailerAiredSinceLastBroadcast(owner) + 1 )
 
-		'the more often a trailer got aired for an upcoming programme,
-		'the less effective it gets (eg. people who see it again get
-		'annoyed and loose interest in the programme)
-		'regardless of this, a trailer can never be more effective than
-		'90% (some people just do ignore trailers)
-		Local trailerEffectiveness:Float = 0.90 * Float(0.98^Min(8, data.GetTimesTrailerAiredSinceLastBroadcast(owner)))
-		Local effectiveAudience:TAudience = audienceResult.GetWholeMarketAudienceQuote().Copy().Multiply(trailerEffectiveness)
-		data.GetTrailerMod(owner, True).Add( effectiveAudience )
-		'avoid the mod to become bigger than 1.0
-		data.GetTrailerMod(owner, True).CutBorders(0.0, 1.0)
+		'raises the trailer mod of the owner (diminishing, capped and
+		'decaying per day, see TProgrammeData.AddTrailerEffect)
+		data.AddTrailerEffect(owner, audienceResult.GetWholeMarketAudienceQuote())
 	End Method
 
 

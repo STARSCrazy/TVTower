@@ -126,4 +126,48 @@ Type BalanceTest Extends TTest
 	End Method
 
 
+	'=== TRAILERS ===
+
+	Method CrQuote:TAudience(value:Float)
+		Return New TAudience(New SAudience(value, value))
+	End Method
+
+	Method TestPrimeTrailerValue() { test }
+		Local data:TProgrammeData = New TProgrammeData
+		data.AddTrailerEffect(1, CrQuote(0.08))
+		'audience effect = 0.5 * mod; prime trailer (8 % quote) about +9 %
+		Local effect:Float = TAudienceAttraction.MODINFLUENCE_TRAILER * data.GetTrailerMod(1).GetTotalAverage()
+		assertEqualsF(0.09, effect, 0.0001)
+		assertEqualsI(1, data.GetTimesTrailerAiredSinceLastBroadcast(1))
+		'other players are unaffected
+		assertNull(data.GetTrailerMod(2, False))
+	End Method
+
+	Method TestTrailerDiminishes() { test }
+		Local data:TProgrammeData = New TProgrammeData
+		data.AddTrailerEffect(1, CrQuote(0.08))
+		Local first:Float = data.GetTrailerMod(1).GetTotalAverage()
+		data.AddTrailerEffect(1, CrQuote(0.08))
+		Local second:Float = data.GetTrailerMod(1).GetTotalAverage() - first
+		assertEqualsF(first * TGameBalance.trailerDiminishing, second, 0.0001)
+	End Method
+
+	Method TestTrailerCap() { test }
+		Local data:TProgrammeData = New TProgrammeData
+		For Local i:Int = 0 Until 30
+			data.AddTrailerEffect(1, CrQuote(0.2))
+		Next
+		Local effect:Float = TAudienceAttraction.MODINFLUENCE_TRAILER * data.GetTrailerMod(1).GetTotalAverage()
+		assertEqualsF(0.5, effect, 0.0001)
+	End Method
+
+	Method TestTrailerDecaysPerDay() { test }
+		Local data:TProgrammeData = New TProgrammeData
+		data.AddTrailerEffect(1, CrQuote(0.08))
+		Local before:Float = data.GetTrailerMod(1).GetTotalAverage()
+		data.DecayTrailerMods()
+		assertEqualsF(before * (1 - TGameBalance.trailerDailyDecay), data.GetTrailerMod(1).GetTotalAverage(), 0.0001)
+		'decay does not create missing mods
+		assertNull(data.GetTrailerMod(2, False))
+	End Method
 End Type
