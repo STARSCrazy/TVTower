@@ -665,3 +665,35 @@ Drei Regeländerungen für alle Spieler, Mensch und KI, auf Manuels Wunsch. Die 
 - Klassik (8 × 3 Tage): 0 Lua-Fehler; noch 2 Spieler-Tage mit je 1 Ausfallstunde (vorher Ursache Infomercial um 00:00; teilweise behoben).
 
 **Offen:** Absturz/Hänger-Dumps prüfen; Rest-Ausfälle Klassik; altes `TaskMovieDistributor.lua:920 isAvailable` (nil) einmal gesehen; Rechenzeit +0,18 ms.
+
+
+**Korrekturrunde 1 (Task 10)**
+- Abstürze und Hänger (I-3): Alle 4 Dumps sind mit `symbolize.py` aufgelöst.
+  - Absturz 1: `isRoomUnused → TRoomBase.isOccupant → TRoomCollection.GetInstance` (game.room.bmx:28) im KI-Thread.
+  - Absturz 2: `of_setAdvertisementSlot → ProgrammePlanner.onChangeProgrammePlan → CheckObservedFigureInRoom`, ein UI-Ereignis, das aus dem KI-Thread ausgelöst wird.
+  - Hänger: `PlayersOnMinute` (main.bmx:5674) bzw. `OnMinute`/Finanzen im Hauptthread.
+  - Alle vier Signaturen sind aus Projekt 3 bekannt (Task 4/5). Keine Task-10-API steht im Stack. Nicht behoben.
+- Rechenzeit (I-2): Zwischengespeichert werden jetzt
+  - die Zielgruppen-Strings je Gegner und Stunde,
+  - `ContractEndsBefore` je Spielminute,
+  - die Zielgruppenanteile je Publikumsobjekt.
+- Messung je Schalter (16 × 14 Tage, Durchschnitt aiTickMs):
+
+| Lauf | t10 | ohne Schalter | t9 |
+|---|---|---|---|
+| normal | 0,451 | ohne Cut 0,472; ohne Trailerplan 0,490 | 0,459 |
+| hard | 0,548 (vorher 0,579) | ohne Fluss 0,539; ohne Gegner-Zielgruppen 0,490 | 0,459 |
+
+  - normal liegt auf t9-Niveau.
+  - Bei hard bleiben etwa +0,09 ms Mehrkosten, fast ganz durch die Gegner-Schätzung je Zielgruppe.
+- Skill (I-1): Die Diagnose hard − normal zeigt einen Primetime-Anteil von −0,26 z: Kopf-an-Kopf opfert den 20-Uhr-Slot.
+  - Kopf-an-Kopf ist jetzt aus.
+  - normal bekommt nur Quoten-Cut und Trailerplan; hard bekommt alles außer Kopf-an-Kopf.
+  - `TrailerBeatsAd` ist entfernt.
+- Serien (je 28 Tage):
+
+| Serie | Ergebnis | Siege | Anmerkung |
+|---|---|---|---|
+| hard gegen normal (23 gültig) | +0,435 ± 0,376 für hard, signifikant | 14 von 23 | 1 Hänger (PlayersOnMinute, bekannt) |
+| t10 gegen t9 (16 Spiele) | +0,323 ± 0,390, n. s. | 12 von 16 | aiTickMs +0,17*, gemessen vor dem letzten Cache |
+| Klassik (4 × 3 Tage) | 0 Lua-Fehler | – | 3 Ausfallstunden (offen) |
