@@ -171,3 +171,24 @@ function Test_StartTimeCheckKept()
 	LuaTest.AssertEquals(4, film.startChecks, "asked again after a change")
 	restore()
 end
+
+
+-- the "contract ends before the slot" check is kept for the game minute,
+-- but planning an ad changes the count: ForgetContractEnds refreshes it
+-- (a stale "no" offered a finished contract as infomercial -> outage)
+function Test_ContractEndsCacheRefreshedAfterAdPlanning()
+	local planned = 1
+	TVT.GetDay = function() return 3 end
+	TVT.GetDayHour = function() return 10 end
+	TVT.GetTimeGoneInMinutes = function() return 1000 end
+	TVT.Constants.BroadcastMaterialType = { ADVERTISEMENT = 2, PROGRAMME = 1 }
+	TVT.of_GetBroadcastMaterialProgrammedCountInTimeSpan = function() return planned end
+	local contract = { GetID = function() return 7 end, GetSpotsSent = function() return 2 end, GetSpotCount = function() return 4 end }
+	local task = setmetatable({}, { __index = TaskSchedule })
+
+	assert(not task:ContractEndsBefore(contract, 3, 20), "2 sent + 1 planned of 4")
+	planned = 2
+	assert(not task:ContractEndsBefore(contract, 3, 20), "cached within the minute")
+	TaskSchedule.ForgetContractEnds()
+	assert(task:ContractEndsBefore(contract, 3, 20), "after planning an ad: 2 + 2 of 4 ends before")
+end

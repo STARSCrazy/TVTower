@@ -295,6 +295,7 @@ function TaskSchedule:OnChangeAdSlot(broadcastMaterial, day, hour)
 					else
 						-- remove ad
 						local response = TVT.of_setAdvertisementSlot(nil, planDay, planHour)
+						TaskSchedule.ForgetContractEnds()
 						if response == TVT.RESULT_OK then
 							--self:LogDebug("Removed excess ad from slot: " .. planHour .."   " .. result.data.GetTitle())
 							self.adSlotsState[planHour] = bitmaskSetBit(self.adSlotsState[planHour], ADSLOTSTATE_SPOTMAX_REACHED)
@@ -1015,6 +1016,12 @@ end
 
 -- whether the ad spots planned before the slot complete the contract: the
 -- engine then removes its planned infomercials (outage in that hour)
+-- planned ads changed: the ContractEndsBefore results are outdated
+function TaskSchedule.ForgetContractEnds()
+	contractEnds = { key = nil, byKey = {} }
+end
+
+
 function TaskSchedule:ContractEndsBefore(contract, day, hour)
 	local endDay, endHour = FixDayAndHour(day, hour - 1)
 	local nowDay, nowHour = TVT.GetDay(), TVT.GetDayHour()
@@ -2290,6 +2297,7 @@ function JobFulfillRequisition:Tick()
 
 							-- TODO: MARK as based on a specific requisition (to keep it!)
 							local result = TVT.of_setAdvertisementSlot(contract, value.Day, value.Hour)
+							TaskSchedule.ForgetContractEnds()
 							if result == TVT.RESULT_OK then
 								self.Task:OnChangeAdSlot(nil, value.Day, value.Hour)
 							elseif result == TVT.RESULT_WRONGROOM then
@@ -2922,6 +2930,7 @@ function JobAdSchedule:FillSlot(day, hour, guessedAudience, predictedTotal)
 	-- ================
 	if (chosenBroadcastSource ~= nil) then
 		local result = TVT.of_setAdvertisementSlot(chosenBroadcastSource, fixedDay, fixedHour)
+		TaskSchedule.ForgetContractEnds()
 		if (result == TVT.RESULT_OK) then
 			--self:LogDebug(chosenBroadcastLog)
 
