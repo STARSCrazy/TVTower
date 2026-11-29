@@ -246,3 +246,60 @@ function Test_BettyTaskOnResume()
 	LuaTest.AssertEquals("TaskBetty", player.TaskList[TASK_BETTY]:typename(), "type")
 	LuaTest.AssertEquals(0, player.TaskList[TASK_BETTY].presentsGiven, "plain data")
 end
+
+
+-- the news agency and the room signs check share one sabotage decision
+-- per terror wave (independent rolls would give 1 - (1 - p)^2)
+function Test_OneSabotageDecisionPerWave()
+	local rolls = 0
+	local oldWants = TaskRoomBoard.WantsSabotage
+	TaskRoomBoard.WantsSabotage = function() rolls = rolls + 1; return false end
+	local ok, err = pcall(function()
+		local roomBoardTask = { FRDubanTerrorLevel = 0, VRDubanTerrorLevel = 0, RecognizedTerrorLevel = false, SituationPriority = 0 }
+		local checkSignsTask = { terrorLevel = 0, checkStudio = 0, SituationPriority = 0 }
+		local taskList = {}
+		taskList[TASK_ROOMBOARD] = roomBoardTask
+		taskList[TASK_CHECKSIGNS] = checkSignsTask
+		taskList[TASK_SCHEDULE] = { SituationPriority = 0 }
+		globalPlayer = { TaskList = taskList, maxStudioSize = 1 }
+		local level = 3
+		TVT.ne_getTerroristAggressionLevel = function(group) return level end
+		TVT.ne_getTerroristAggressionLevelMax = function() return 4 end
+		TVT.ep_GetSignCount = function() return 0 end
+
+		local function newsVisit() LuaTest.NewInstance(JobCheckEventNews, { LogLevel = LOG_OFF }):Tick() end
+		local function signsVisit() LuaTest.NewInstance(JobCheckRoomSigns, { Task = checkSignsTask, LogLevel = LOG_OFF }):Tick() end
+
+		-- attack near: both paths, several visits each -> one roll
+		newsVisit()
+		checkSignsTask.terrorLevel = 3
+		signsVisit()
+		newsVisit()
+		checkSignsTask.terrorLevel = 3
+		signsVisit()
+		LuaTest.AssertEquals(1, rolls, "one decision for the wave")
+
+		-- the wave ends (level dropped), the next one decides again
+		level = 0
+		newsVisit()
+		level = 3
+		checkSignsTask.terrorLevel = 3
+		signsVisit()
+		newsVisit()
+		LuaTest.AssertEquals(2, rolls, "a new wave decides once more")
+	end)
+	TaskRoomBoard.WantsSabotage = oldWants
+	globalPlayer = nil
+	assert(ok, tostring(err))
+end
+
+
+-- the image the love cap uses is in percent (TVT.getImage returns
+-- TPublicImage.GetAverageImage, 0..100; the engine rule is
+-- 1.5 x 0.01 x image x LOVE_MAXIMUM)
+function Test_LoveLimitImagePercent()
+	LuaTest.AssertEquals(4125, AIEvaluate.LoveLimit(27.5), "image 27.5 %")
+	LuaTest.AssertEquals(1500, AIEvaluate.LoveLimit(10), "image 10 %")
+	LuaTest.AssertEquals(10000, AIEvaluate.LoveLimit(100), "capped at the maximum")
+	LuaTest.AssertEquals(0, AIEvaluate.LoveLimit(0), "no image, no love")
+end

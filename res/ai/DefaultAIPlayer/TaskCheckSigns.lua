@@ -104,13 +104,11 @@ function JobCheckRoomSigns:Tick()
 	end
 
 	--trigger changing enemy room signs
-	-- (one decision per attack wave, so the chance is the personality's
-	-- and not grown by repeated visits)
-	if self.Task.terrorLevel < 3 then
-		self.Task.sabotageDecided = false
-	elseif scheduleRoomBoardTask == false and self.Task.sabotageDecided ~= true then
-		self.Task.sabotageDecided = true
-		if TaskRoomBoard.WantsSabotage() then
+	-- (the one decision per attack wave on the room board task, shared
+	-- with TaskNewsAgency, which also ends the wave)
+	local roomBoardTask = getPlayer().TaskList[_G["TASK_ROOMBOARD"]]
+	if scheduleRoomBoardTask == false and self.Task.terrorLevel >= 3 and roomBoardTask ~= nil then
+		if TaskRoomBoard.DecideSabotage(roomBoardTask) then
 			scheduleRoomBoardTask = true
 			forceChangeSigns = true
 		end

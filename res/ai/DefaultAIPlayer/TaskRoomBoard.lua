@@ -59,6 +59,21 @@ function TaskRoomBoard.WantsSabotage()
 end
 
 
+-- the one decision per terror wave, shared by all paths that see the
+-- attack coming (TaskNewsAgency, TaskCheckSigns): true at most once per
+-- wave, with the personality's chance; EndTerrorWave starts a new wave
+function TaskRoomBoard:DecideSabotage()
+	if self.sabotageDecided == true then return false end
+	self.sabotageDecided = true
+	return TaskRoomBoard.WantsSabotage()
+end
+
+
+function TaskRoomBoard:EndTerrorWave()
+	self.sabotageDecided = false
+end
+
+
 -- for the benchmark: sabotage count and "days run:target" list
 function TaskRoomBoard:CountSabotage(targetID)
 	self.sabotages = (self.sabotages or 0) + 1

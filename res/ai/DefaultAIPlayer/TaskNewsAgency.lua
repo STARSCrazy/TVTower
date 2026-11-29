@@ -277,16 +277,13 @@ function JobCheckEventNews:Tick()
 		-- the personality decides whether to move the terrorists' sign to
 		-- the strongest opponent (aggression, AIEvaluate.SabotageChance)
 		if levelDiff < 2 then
-			if roomBoardTask.sabotageDecided ~= true then
-				roomBoardTask.sabotageDecided = true
-				if TaskRoomBoard.WantsSabotage() then
-					roomBoardTask.forceChangeSigns = true
-					roomBoardTask.SituationPriority = math.max(roomBoardTask.SituationPriority or 0, 10)
-				end
+			if TaskRoomBoard.DecideSabotage(roomBoardTask) then
+				roomBoardTask.forceChangeSigns = true
+				roomBoardTask.SituationPriority = math.max(roomBoardTask.SituationPriority or 0, 10)
 			end
 			roomBoardTask.RecognizedTerrorLevel = true
 		else
-			roomBoardTask.sabotageDecided = false
+			TaskRoomBoard.EndTerrorWave(roomBoardTask)
 		end
 		roomBoardTask.FRDubanTerrorLevel = frLevel
 		roomBoardTask.VRDubanTerrorLevel = vrLevel
