@@ -131,9 +131,10 @@ function TaskNewsAgency:getStrategicPriority()
 
 	-- MODIFIERS
 
-	-- increased priority if the news-sammy is to award
+	-- increased priority if the news-sammy is to award (more for
+	-- image-minded profiles)
 	if player.currentAwardType == TVT.Constants.AwardType.NEWS then
-		result = 1.25
+		result = math.max(result, 1 + 0.25 * AIEvaluate.AwardInterest(player.Personality, player.phase))
 	end
 
 	if player.hour < 8 then 
@@ -272,9 +273,20 @@ function JobCheckEventNews:Tick()
 		checkSignsTask.terrorLevel = terrorLevel
 	end
 	if roomBoardTask ~= nil then
-		-- mark the situation of a soon happening attack
+		-- mark the situation of a soon happening attack; once per attack
+		-- the personality decides whether to move the terrorists' sign to
+		-- the strongest opponent (aggression, AIEvaluate.SabotageChance)
 		if levelDiff < 2 then
+			if roomBoardTask.sabotageDecided ~= true then
+				roomBoardTask.sabotageDecided = true
+				if TaskRoomBoard.WantsSabotage() then
+					roomBoardTask.forceChangeSigns = true
+					roomBoardTask.SituationPriority = math.max(roomBoardTask.SituationPriority or 0, 10)
+				end
+			end
 			roomBoardTask.RecognizedTerrorLevel = true
+		else
+			roomBoardTask.sabotageDecided = false
 		end
 		roomBoardTask.FRDubanTerrorLevel = frLevel
 		roomBoardTask.VRDubanTerrorLevel = vrLevel
@@ -529,6 +541,7 @@ function JobNewsAgency.GetNewsEnv(cultureAward)
 		me = TVT.ME,
 		moneyPerViewer = moneyPerViewer,
 		cultureAward = cultureAward,
+		awardInterest = AIEvaluate.AwardInterest(player.Personality, player.phase),
 		cultureGenre = TVT.Constants.NewsGenre.CULTURE,
 		newsAudience = function(hour)
 			local entry = audiences and audiences[tostring(yesterday) .. string.format("%02d", hour)]

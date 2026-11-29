@@ -103,13 +103,57 @@ function TaskScripts:getStrategicPriority()
 			if self.awardType == "culture" and self.prodStatus == PROD_STATUS_BUY then
 				--no special strategic priority
 			else
-				return 5.0
+				-- the award is worth more for image-minded profiles
+				return 5.0 * AIEvaluate.AwardInterest(player.Personality, player.phase)
 			end
 		end
 	else
 		self.producedForSammy = false
 	end
-	return 1.0
+	-- production interest of personality and phase; nothing in a crisis
+	if AIEvaluate.InCrisis(player) then return 0.0 end
+	return math.min(1.5, AIEvaluate.ProductionRatio(player.Personality, player.phase))
+end
+
+
+-- production budget and interest from personality and phase: the base
+-- budget by reach and money (as the AI always planned) x production
+-- ratio, nothing in a crisis (AIEvaluate.ProductionBudget)
+function TaskScripts.BaseProductionBudget(player, awardType)
+	local money = player.money
+	local credit = MY.GetCredit(-1)
+	local budget = 140000
+	if money - credit < -1000000 then
+		budget = 0
+	elseif awardType ~= "culture" and (money < 200000) then
+		budget = 0
+	elseif player.coverage > 0.1 and player.coverage < 0.2 then
+		if money > 2000000 then budget = 1000000 else budget = 600000 end
+	elseif player.coverage > 0.2 and player.coverage < 0.5 then
+		if money > 3000000 then budget = 1500000 else budget = 1000000 end
+	elseif player.coverage > 0.5 then
+		if money > 7000000 then budget = 3000000 else budget = 2000000 end
+	end
+	return budget
+end
+
+
+function TaskScripts.ProductionBudget(player, awardType)
+	local state = {
+		money = player.money,
+		fixedCosts = (player.Budget and player.Budget.CurrentFixedCosts) or 0,
+		crisis = AIEvaluate.InCrisis(player),
+		baseBudget = TaskScripts.BaseProductionBudget(player, awardType)
+	}
+	local phase = player.phase
+	local budget = AIEvaluate.ProductionBudget(state, player.Personality, phase)
+	-- an award to win is worth a production at any ratio, more for
+	-- image-minded profiles (not in a crisis)
+	if awardType == "culture" and not state.crisis then
+		local free = state.money - AIEvaluate.PRODUCTION_RESERVE_DAYS * state.fixedCosts
+		budget = math.max(budget, math.min(free, state.baseBudget * AIEvaluate.AwardInterest(player.Personality, phase)))
+	end
+	return math.max(0, budget)
 end
 
 -- >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
@@ -125,6 +169,7 @@ end
 function JobBuyScript:Prepare(pParams)
 	local player = getPlayer()
 	local blocks = player.blocksCount
+	local basePriority = nil
 	self.scriptMaxPrice = 30000
 	self.minPotential = 0.2
 	self.minAttractivity = 0.35
@@ -135,19 +180,19 @@ function JobBuyScript:Prepare(pParams)
 			--TODO further optimize max job count
 			self.maxJobCount = 8
 			if player.coverage > 0.9 and player.money > 5000000 then
-				self.Task.BasePriority = 2.5
+				basePriority = 2.5
 			else
-				self.Task.BasePriority = 1
+				basePriority = 1
 			end
 		else
-			self.Task.BasePriority = 0.15
+			basePriority = 0.15
 		end
 		self.scriptMaxPrice = 1300000
 		self.minPotential = 0.3
 		self.minAttractivity = 0.65
 	elseif blocks > 48 then
 		self.maxJobCount = 5
-		self.Task.BasePriority = 0.07
+		basePriority = 0.07
 		self.scriptMaxPrice = 100000
 		self.minPotential = 0.25
 		self.minAttractivity = 0.55
@@ -155,8 +200,18 @@ function JobBuyScript:Prepare(pParams)
 		self.scriptMaxPrice = 0	
 	end
 	if self.Task.awardType == "culture" then
-		self.scriptMaxPrice = 300000
+		self.scriptMaxPrice = 300000 * AIEvaluate.AwardInterest(player.Personality, player.phase)
 	end
+	-- production interest of personality and phase; no spending in a
+	-- crisis or when productions are not worth it now
+	-- (a culture award to win is worth it at any ratio)
+	local ratio = AIEvaluate.ProductionRatio(player.Personality, player.phase)
+	if AIEvaluate.InCrisis(player) or (ratio < AIEvaluate.PRODUCTION_MIN_RATIO and self.Task.awardType ~= "culture") then
+		self.scriptMaxPrice = 0
+	else
+		self.scriptMaxPrice = self.scriptMaxPrice * math.max(ratio, AIEvaluate.PRODUCTION_MIN_RATIO)
+	end
+	if basePriority ~= nil then self.Task.BasePriority = basePriority * ratio end
 	if self.Task.SituationPriority == SAMMY_SIT_PRIORITY then
 		self.minPotential = self.minPotential - 0.1
 		self.minAttractivity = self.minAttractivity - 0.1
@@ -220,6 +275,8 @@ function JobBuyScript:getAttractivity(script)
 		local attractivity = 0.4 * (script:GetSpeed() + script:GetReview()) + 0.2 * potential
 		local genre = script:GetMainGenre()
 		if genre == TVT.Constants.ProgrammeGenre.Horror then attractivity = attractivity * 0.75 end
+		-- genre weights and the producer's focus (shows, series, movies)
+		attractivity = attractivity * AIEvaluate.ScriptFocusFactor(getPlayer().Personality, genre, script:IsSeries() == 1)
 		--if script:IsAlwaysLive() > 0 then attractivity = attractivity * 1.25 end
 		return attractivity
 	end
@@ -318,39 +375,7 @@ function JobPlanProduction:typename()
 end
 
 function JobPlanProduction:Prepare(pParams)
-	local player = getPlayer()
-	local receivers = player.totalReceivers
-	local blocks = player.blocksCount
-	local money = player.money
-	local credit = MY.GetCredit(-1)
-	local lastDayProfit = player.Budget:GetLastDayProfit()
-	local fixedCosts = player.Budget.CurrentFixedCosts
-
-	--TODOin AI-code handle series budget better
-	self.MaxBudget = 140000
-	if money - credit < -1000000 then
-		self.MaxBudget = 0
-	elseif self.Task.awardType ~= "culture" and (player.money < 200000) then
-		self.MaxBudget = 0
-	elseif player.coverage > 0.1 and player.coverage < 0.2 then
-		if money > 2000000 then
-			self.MaxBudget = 1000000
-		else
-			self.MaxBudget = 600000
-		end
-	elseif player.coverage > 0.2 and player.coverage < 0.5 then
-		if money > 3000000 then
-			self.MaxBudget = 1500000
-		else
-			self.MaxBudget = 1000000
-		end
-	elseif player.coverage > 0.5 then
-		if money > 7000000 then
-			self.MaxBudget = 3000000
-		else
-			self.MaxBudget = 2000000
-		end
-	end
+	self.MaxBudget = TaskScripts.ProductionBudget(getPlayer(), self.Task.awardType)
 	--self:LogInfo("production budget is "..self.MaxBudget)
 end
 
@@ -392,11 +417,13 @@ function JobStartProduction:Tick()
 		self.Task.FixedRoom = nil
 		self.Task.TargetRoom = TVT.ROOM_SCRIPTAGENCY
 		self:LogInfo("Start production")
+		self.Task.productions = (self.Task.productions or 0) + 1
+		MY.SetAIStringData("productions", tostring(self.Task.productions))
 	else
 		self:LogInfo("problem starting production")
 	end
-	self.SituationPriority = 0
-	self.producedForSammy = true
+	self.Task.SituationPriority = 0
+	self.Task.producedForSammy = true
 	--check state
 	self.Task.prodStatus = PROD_STATUS_BUY
 	self.Task.neededStudioSize = 0

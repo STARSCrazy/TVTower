@@ -354,6 +354,10 @@ AIEvaluate.COVERAGE_DAYS = 2
 -- (benches: a licence worth factor alone did not raise Betty's love: the
 -- loss came from erotic films aired in prime time and at night)
 AIEvaluate.BETTY_VALUE_PER_POINT = 0.1
+-- positive points (culture: 100 x quality) are far larger than the
+-- negative ones (-3 .. -20 per block), so they get a smaller value per
+-- point: at 0.1 every culture programme hit the bound (a step function)
+AIEvaluate.BETTY_VALUE_PER_POSITIVE_POINT = 0.01
 AIEvaluate.BETTY_FACTOR_MIN = -0.7
 AIEvaluate.BETTY_FACTOR_MAX = 0.5
 -- money kept after a licence purchase: this share of a day's fixed costs
@@ -652,8 +656,18 @@ end
 -- bettyRatio (optional): BettyMoneyRatio(personality, phase), if known
 function AIEvaluate.BettyFactor(points, hour, personality, phase, bettyRatio)
 	local bettyWeight = bettyRatio or AIEvaluate.BettyMoneyRatio(personality, phase)
-	local factor = AIEvaluate.BETTY_VALUE_PER_POINT * bettyWeight * AIEvaluate.BettyHourFactor(hour) * (points or 0)
-	return math.max(AIEvaluate.BETTY_FACTOR_MIN, math.min(AIEvaluate.BETTY_FACTOR_MAX, factor))
+	points = points or 0
+	local perPoint = AIEvaluate.BETTY_VALUE_PER_POINT
+	if points > 0 then perPoint = AIEvaluate.BETTY_VALUE_PER_POSITIVE_POINT end
+	local factor = perPoint * bettyWeight * AIEvaluate.BettyHourFactor(hour) * points
+	-- soft bound (bound x tanh(factor / bound)): close to linear for small
+	-- factors, so culture of different quality keeps different values
+	-- instead of all hitting the bound (a step function before)
+	local bound = AIEvaluate.BETTY_FACTOR_MAX
+	if factor < 0 then bound = -AIEvaluate.BETTY_FACTOR_MIN end
+	if bound <= 0 then return 0 end
+	local e = math.exp(math.max(-40, math.min(40, 2 * factor / bound)))
+	return bound * (e - 1) / (e + 1)
 end
 
 
@@ -1181,13 +1195,14 @@ AIEvaluate.NEWS_PRICE_FLOOR = 5000
 
 -- value of a news item in the news show at that hour: expected news
 -- audience (env.newsAudience(hour)) x money per viewer x quality x
--- topicality, weighted by the personality's interest in news; x3 for
--- culture news while the culture award runs (env.cultureAward)
+-- topicality, weighted by the personality's interest in news; culture
+-- news while the culture award runs (env.cultureAward) count 1 + 2 x
+-- env.awardInterest (AIEvaluate.AwardInterest, default 1: x3)
 function AIEvaluate.NewsValue(env, news, hour, personality)
 	local audience = (env.newsAudience and env.newsAudience(hour)) or 0
 	local interest = 0.6 + 0.08 * ((personality and personality.news) or 5)
 	local value = audience * (env.moneyPerViewer or 0) * AIEvaluate.NEWS_VALUE_SHARE * news.GetQuality() * news.GetTopicality() * interest
-	if env.cultureAward and env.cultureGenre ~= nil and news.GetGenre() == env.cultureGenre then value = value * 3 end
+	if env.cultureAward and env.cultureGenre ~= nil and news.GetGenre() == env.cultureGenre then value = value * (1 + 2 * (env.awardInterest or 1)) end
 	return value
 end
 
@@ -1481,4 +1496,209 @@ end
 -- whether the player is in a crisis right now (nil state: no)
 function AIEvaluate.InCrisis(player)
 	return player ~= nil and player.crisis ~= nil and player.crisis.active == true
+end
+
+
+
+
+-- ===== BETTY, AWARDS, SABOTAGE, PRODUCTION =====
+--
+-- Long-term goals of the AI: Betty's love (presents), awards, targeted
+-- sabotage of the strongest opponent and own productions. All of them are
+-- weights of the profile (personality and phase), never bans.
+
+-- Betty's love maximum (TBetty.LOVE_MAXIMUM)
+AIEvaluate.LOVE_MAXIMUM = 10000
+-- what a human player knows of the supermarket's presents (game manual,
+-- strategy guides, experience): love per present (position 0..9 as
+-- be_getPresentPrice) and how it changes with every earlier present of
+-- that kind (factor ^ count). The game does not show the value, so the AI
+-- uses this knowledge like a human who played before; TaskBetty logs the
+-- love change it observes. Presents with negative love are never worth it.
+AIEvaluate.PRESENT_KNOWLEDGE = {
+	[0] = { love = -250, factor = 1.5 },  -- feet spray
+	[1] = { love = 10, factor = 1.1, own = true }, -- dinner (own count; once a day for all channels)
+	[2] = { love = -500, factor = 1.5 },  -- nose operation
+	[3] = { love = 100, factor = 0.95 },  -- novel (once a day per channel)
+	[4] = { love = 150, factor = 0.80 },  -- pearl necklace
+	[5] = { love = -500, factor = 1.5 },  -- fur coat
+	[6] = { love = -700, factor = 1.5 },  -- diamond necklace
+	[7] = { love = 350, factor = 0.4 },   -- sports car
+	[8] = { love = 450, factor = 0.6 },   -- ring
+	[9] = { love = 0, factor = 1 }        -- yacht (only accepted at full love)
+}
+-- money one point of Betty's love is worth for a profile with equal
+-- Betty and money weight. Love only decides the end of the game, so its
+-- value follows the Betty/money ratio of the profile (low early, high
+-- late, Image style highest).
+AIEvaluate.MONEY_PER_LOVE = 300
+-- love gained also lowers the love of the others by 0.75 x gain in total
+-- (TBetty.AdjustLove); counted as this share of the gain
+AIEvaluate.LOVE_RIVAL_SHARE = 0.25
+-- days of fixed costs that must be left after buying a present
+AIEvaluate.PRESENT_RESERVE_DAYS = 2
+
+
+-- the love a present brings now, from the knowledge table and the
+-- public (supermarket) and own present counts.
+-- env: givenCount(index) (all channels), ownGivenCount(index) (own, since
+-- the last negative present)
+function AIEvaluate.PresentLoveGain(env, index)
+	local known = AIEvaluate.PRESENT_KNOWLEDGE[index]
+	if known == nil or known.love <= 0 then return 0 end
+	local count
+	if known.own then
+		count = (env.ownGivenCount and env.ownGivenCount(index)) or 0
+	else
+		count = (env.givenCount and env.givenCount(index)) or 0
+	end
+	return known.love * known.factor ^ math.max(0, count)
+end
+
+
+-- the most love the own image allows (Mad TV rule: love up to 1.5 x the
+-- image). game.betty.bmx has the rule switched off at the moment, so it
+-- is a conservative assumption: no presents for a channel whose love is
+-- far above its image.
+function AIEvaluate.LoveLimit(image)
+	return math.min(AIEvaluate.LOVE_MAXIMUM, math.ceil(1.5 * 0.01 * math.max(0, image or 0) * AIEvaluate.LOVE_MAXIMUM))
+end
+
+
+-- what buying and giving a present is worth now in money (> 0: worth
+-- it). present: {index, price}; image: own average image in percent.
+-- env: love (own Betty love), fixedCosts (daily), personality, crisis
+-- (bool), givenCount, ownGivenCount.
+-- Negative when the money after the present would not cover
+-- PRESENT_RESERVE_DAYS of fixed costs, in a crisis, or when the image
+-- caps the love.
+function AIEvaluate.PresentWorth(env, present, money, image, phase)
+	if present == nil or present.price == nil or present.price < 0 then return -1 end
+	local refused = -present.price - 1
+	if env.crisis then return refused end
+	local reserve = AIEvaluate.PRESENT_RESERVE_DAYS * math.max(0, env.fixedCosts or 0)
+	if (money or 0) - present.price < reserve then return refused end
+
+	local gain = AIEvaluate.PresentLoveGain(env, present.index)
+	gain = math.min(gain, AIEvaluate.LoveLimit(image) - (env.love or 0))
+	if gain <= 0 then return refused end
+
+	local value = gain * (1 + AIEvaluate.LOVE_RIVAL_SHARE) * AIEvaluate.MONEY_PER_LOVE * AIEvaluate.BettyMoneyRatio(env.personality, phase)
+	return value - present.price
+end
+
+
+-- interest in winning an award (prize: money and image) relative to
+-- money: the profile's image weight against its money weight, bounded;
+-- 1 = as the AI always valued awards
+function AIEvaluate.AwardInterest(personality, phase)
+	if personality == nil or AIProfile == nil then return 1 end
+	local ratio = AIProfile.PhaseWeight(personality, phase, "image") / math.max(0.1, AIProfile.PhaseWeight(personality, phase, "money"))
+	return math.max(0.5, math.min(2, ratio))
+end
+
+
+-- hours of past audience looked at for the sabotage target
+AIEvaluate.SABOTAGE_HOURS = 24
+-- one image point (percent) counts like this audience share (0..1)
+AIEvaluate.SABOTAGE_IMAGE_WEIGHT = 0.002
+
+-- the opponent to sabotage: the strongest by public information only -
+-- its average audience share of the last SABOTAGE_HOURS hours (as the
+-- statistics screen shows it) plus its image.
+-- env: day, hour, getPastShare(playerID, day, hour) (0..1, < 0 = not
+-- known), image(playerID) (average image in percent).
+-- Returns the player ID, -1 without opponents.
+function AIEvaluate.PickSabotageTarget(env, opponents)
+	local best, bestScore = -1, nil
+	for _, playerID in ipairs(opponents or {}) do
+		local sum, count = 0, 0
+		for back = 1, AIEvaluate.SABOTAGE_HOURS do
+			local day, hour = env.day, env.hour - back
+			while hour < 0 do hour = hour + 24; day = day - 1 end
+			local share = env.getPastShare(playerID, day, hour)
+			if share ~= nil and share >= 0 then
+				sum = sum + share
+				count = count + 1
+			end
+		end
+		local score = 0
+		if count > 0 then score = sum / count end
+		score = score + AIEvaluate.SABOTAGE_IMAGE_WEIGHT * ((env.image and env.image(playerID)) or 0)
+		if bestScore == nil or score > bestScore then
+			best, bestScore = playerID, score
+		end
+	end
+	return best
+end
+
+
+-- chance to sabotage when the chance comes up (terror attack soon):
+-- 0.1 per aggression point (3 = the 30 % the AI always had), bounded
+function AIEvaluate.SabotageChance(personality)
+	local aggression = (personality and personality.aggression) or 3
+	return math.max(0.02, math.min(0.95, 0.1 * aggression))
+end
+
+
+-- production interest: the profile's production weight against its
+-- money weight (production knob and phase: low early, high late), 0..2
+function AIEvaluate.ProductionRatio(personality, phase)
+	if personality == nil or AIProfile == nil then return 1 end
+	local ratio = AIProfile.PhaseWeight(personality, phase, "production") / math.max(0.1, AIProfile.PhaseWeight(personality, phase, "money"))
+	return math.max(0, math.min(2, ratio))
+end
+
+-- below this production ratio the AI spends nothing on productions
+AIEvaluate.PRODUCTION_MIN_RATIO = 0.35
+-- days of fixed costs kept when spending on a production
+AIEvaluate.PRODUCTION_RESERVE_DAYS = 2
+-- a (bigger) studio is rented when the production budget is at least
+-- this many days of its rent
+AIEvaluate.STUDIO_RENT_DAYS = 20
+
+-- budget for production spending: the base budget (by reach and money,
+-- as the AI always planned) x production ratio; 0 in a crisis, below the
+-- minimum ratio, and never more than leaves PRODUCTION_RESERVE_DAYS of
+-- fixed costs. state: {money, fixedCosts, crisis, baseBudget}
+function AIEvaluate.ProductionBudget(state, personality, phase)
+	if state.crisis then return 0 end
+	local ratio = AIEvaluate.ProductionRatio(personality, phase)
+	if ratio < AIEvaluate.PRODUCTION_MIN_RATIO then return 0 end
+	local budget = (state.baseBudget or 0) * ratio
+	local free = (state.money or 0) - AIEvaluate.PRODUCTION_RESERVE_DAYS * math.max(0, state.fixedCosts or 0)
+	return math.max(0, math.min(budget, free))
+end
+
+
+-- whether renting a studio pays: the production budget it serves against
+-- its daily rent
+function AIEvaluate.StudioWorthRenting(productionBudget, rentPerDay)
+	if productionBudget == nil or productionBudget <= 0 then return false end
+	return productionBudget >= AIEvaluate.STUDIO_RENT_DAYS * math.max(0, rentPerDay or 0)
+end
+
+
+-- preference of a script: the personality's genre weight x the
+-- producer's focus ("Show", "Series", "Movie"; no focus: 1)
+AIEvaluate.FOCUS_MATCH = 1.3
+AIEvaluate.FOCUS_MISS = 0.85
+function AIEvaluate.ScriptFocusFactor(personality, genre, isSeries)
+	if personality == nil then return 1 end
+	local factor = (personality.genreWeights and personality.genreWeights[genre]) or 1
+	local focus = personality.productionFocus
+	if focus ~= nil and focus ~= "" then
+		local kind = "Movie"
+		if genre ~= nil and genre >= 100 and genre < 200 then
+			kind = "Show"
+		elseif isSeries then
+			kind = "Series"
+		end
+		if kind == focus then
+			factor = factor * AIEvaluate.FOCUS_MATCH
+		else
+			factor = factor * AIEvaluate.FOCUS_MISS
+		end
+	end
+	return factor
 end

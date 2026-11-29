@@ -50,6 +50,28 @@ function TaskRoomBoard:getSituationPriority()
 	return self.SituationPriority
 end
 
+
+-- whether to use a chance for sabotage (a terror attack is near): the
+-- personality's aggression decides (AIEvaluate.SabotageChance)
+function TaskRoomBoard.WantsSabotage()
+	local player = getPlayer()
+	return math.random() < AIEvaluate.SabotageChance(player and player.Personality)
+end
+
+
+-- for the benchmark: sabotage count and "days run:target" list
+function TaskRoomBoard:CountSabotage(targetID)
+	self.sabotages = (self.sabotages or 0) + 1
+	local entry = tostring(TVT:GetDaysRun()) .. ":" .. tostring(targetID)
+	if self.sabotageTargets == nil or self.sabotageTargets == "" then
+		self.sabotageTargets = entry
+	else
+		self.sabotageTargets = self.sabotageTargets .. ";" .. entry
+	end
+	MY.SetAIStringData("sabotages", tostring(self.sabotages))
+	MY.SetAIStringData("sabotageTargets", self.sabotageTargets)
+end
+
 -- <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
 
 -- >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
@@ -85,11 +107,8 @@ function JobChangeRoomSigns:Tick()
 	--TODO: Gerichtsvollzieher auf den Gegner hetzen
 	--TODO: Schilder absichtlich durcheinander bringen
 
-	if self.Task.forceChangeSigns == false then
-		if self.Task.RecognizedTerrorLevel == true and math.random(0,100) > 70 then
-			self.Task.forceChangeSigns = true
-		end
-	end
+	-- whether to sabotage was decided when the attack was recognized
+	-- (TaskNewsAgency, TaskCheckSigns: TaskRoomBoard.WantsSabotage)
 
 	if self.Task.forceChangeSigns == true then
 		local player = getPlayer()
@@ -106,8 +125,10 @@ function JobChangeRoomSigns:Tick()
 		local roomId = self:GetEnemyRoomId(enemyId)
 		local roomSign = TVT.rb_GetFirstSignOfRoom(roomId).data
 		if roomSign ~=nil then
-			TVT.rb_SwitchSigns(sign, roomSign)
-			self:LogDebug("Verschiebe "..name.."-Schild auf Raum " .. roomId .. " (" .. roomSign.GetOwnerName() ..") des Spielers " .. enemyId )
+			if TVT.rb_SwitchSigns(sign, roomSign) == TVT.RESULT_OK then
+				self.Task:CountSabotage(enemyId)
+				self:LogInfo("SABOTAGE: " .. name .. " sign moved to room " .. roomId .. " of player " .. enemyId .. " (strongest opponent)")
+			end
 		else
 			self:LogError("Raumschild von enemyId "..enemyId.." nicht ermittelbar")
 		end

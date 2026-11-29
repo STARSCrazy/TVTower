@@ -529,7 +529,7 @@ Type TAIBench
 			Return
 		EndIf
 		If isNew
-			stream.WriteLine("run,day,player,script,skill,styles,money,credit,netWorth,primeShare,totalShare,image,reach,bettyLove,contractsDone,contractsFailed,outageHours,luaErrors,aiTickMs,bankruptcies,minutes,aiTicks,aiMaxQueue,penalties,adIncome,creditInterest,stations,crisisEntries,crisisHours")
+			stream.WriteLine("run,day,player,script,skill,styles,money,credit,netWorth,primeShare,totalShare,image,reach,bettyLove,contractsDone,contractsFailed,outageHours,luaErrors,aiTickMs,bankruptcies,minutes,aiTicks,aiMaxQueue,penalties,adIncome,creditInterest,stations,crisisEntries,crisisHours,bettyPresents,bettySpend,sabotages,sabotageTargets,productions")
 		EndIf
 
 		Local primeShare:Float[4]
@@ -556,6 +556,14 @@ Type TAIBench
 				crisisEntries = player.aiData.GetString("crisisEntries", "0")
 				crisisHours = player.aiData.GetString("crisisHours", "0")
 			EndIf
+			'long-term goals of the current AI: Betty presents (count, money),
+			'sabotage (count, "day:target" list) and started productions
+			Local goalFields:String[] = ["0", "0", "0", "-", "0"]
+			If player.aiData
+				goalFields = [player.aiData.GetString("bettyPresents", "0"), player.aiData.GetString("bettySpend", "0"), ..
+				              player.aiData.GetString("sabotages", "0"), CsvText(player.aiData.GetString("sabotageTargets", "-")), ..
+				              player.aiData.GetString("productions", "0")]
+			EndIf
 
 			Local aiTickMs:Float = 0
 			If dayTicks[i] > 0 Then aiTickMs = Float(dayEventTime[i]) / dayTicks[i]
@@ -576,7 +584,8 @@ Type TAIBench
 				String(player.bankruptcyTimes.length), String(dayMinutes), String(dayTicks[i]), String(dayMaxQueue[i]), ..
 				String(totalFinance.expense_penalty), String(totalFinance.income_ads), ..
 				String(totalFinance.expense_creditInterest), String(GetStationMap(playerID).GetStationCount()), ..
-				crisisEntries, crisisHours ..
+				crisisEntries, crisisHours, ..
+				goalFields[0], goalFields[1], goalFields[2], goalFields[3], goalFields[4] ..
 			]
 			stream.WriteLine(",".Join(fields))
 		Next

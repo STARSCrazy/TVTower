@@ -52,6 +52,7 @@ dofile(scriptPath .. "TaskRoomAgency.lua")
 dofile(scriptPath .. "TaskCheckSigns.lua")
 dofile(scriptPath .. "TaskArchive.lua")
 dofile(scriptPath .. "TaskScripts.lua")
+dofile(scriptPath .. "TaskBetty.lua")
 if (unitTestMode) then
 	dofile(scriptPath .. "UnitTests.lua")
 end
@@ -248,6 +249,9 @@ function DefaultAIPlayer:resume()
 	if (self.TaskList[TASK_SCRIPTS] == nil) then
 		self.TaskList[TASK_SCRIPTS] = TaskScripts()
 	end
+	if (self.TaskList[TASK_BETTY] == nil) then
+		self.TaskList[TASK_BETTY] = TaskBetty()
+	end
 	if self.licencesToSell == nil then
 		self.licencesToSell = {}
 		self.blocksCount = 0
@@ -296,9 +300,8 @@ function DefaultAIPlayer:initializeTasks()
 	self.TaskList[TASK_CHECKSIGNS]			= TaskCheckSigns()
 	self.TaskList[TASK_ARCHIVE]				= TaskArchive()
 	self.TaskList[TASK_SCRIPTS]				= TaskScripts()
+	self.TaskList[TASK_BETTY]				= TaskBetty()
 	--when adding new tasks, they may have to be added in "resume" as well (save game compatibility)
-
-	--self.TaskList[TASK_BETTY]			= TVTBettyTask()
 
 	--TODO: WarteTask erstellen. Gehört aber in AIEngine
 end
@@ -521,10 +524,23 @@ function DefaultAIPlayer:GetRequisitionsByOwner(TaskOwnerId, ignoreActuality)
 end
 
 
+-- the opponent to sabotage: the strongest one by public information
+-- (past audience share and image, AIEvaluate.PickSabotageTarget)
 function DefaultAIPlayer:GetArchEnemyId()
-	-- TODO - change arch enemy according to a channels performance?
-	if not self.archEnemyID or self.archEnemyID <= 0 then
-		self.archEnemyID = -1
+	local opponents = {}
+	for playerID = 1, 4 do
+		if playerID ~= TVT.ME then table.insert(opponents, playerID) end
+	end
+	local env = {
+		day = TVT.GetDay(),
+		hour = TVT:GetDayHour(),
+		getPastShare = function(playerID, day, hour) return TVT.GetPastAudienceShare(playerID, day, hour) end,
+		image = function(playerID) return TVT:GetImage(playerID) end
+	}
+	local target = AIEvaluate.PickSabotageTarget(env, opponents)
+	if target > 0 then
+		self.archEnemyID = target
+	elseif not self.archEnemyID or self.archEnemyID <= 0 then
 		repeat
 			self.archEnemyID = math.random(1, 4)
 		until self.archEnemyID ~= TVT.ME
@@ -533,15 +549,9 @@ function DefaultAIPlayer:GetArchEnemyId()
 end
 
 
+-- the opponent the next sabotage aims at (always the strongest one)
 function DefaultAIPlayer:GetNextEnemyId()
-	local result = -1
-	repeat
-		-- +50% chance to return the arch enemy
-		result = math.random(1, 4 + 4)
-	until result ~= TVT.ME
-	if result > 4 then result = self:GetArchEnemyId() end
-
-	return result
+	return self:GetArchEnemyId()
 end
 
 function DefaultAIPlayer:CleanUp()

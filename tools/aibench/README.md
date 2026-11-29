@@ -89,6 +89,9 @@ CSV-Spalte `styles` (`-` bei der Referenz-KI).
 | `luaErrors` | Lua-Fehler der KI (kumuliert, über Neustarts nach Bankrott) |
 | `aiTickMs` | Echtzeit der KI-Ereignisse des Tages / Spielminuten-Ticks (ms je Minute) |
 | `bankruptcies` | Bankrotte bis zu diesem Tag |
+| `bettyPresents, bettySpend` | Geschenke an Betty (Anzahl) und ihr Preis (Summe), nur aktuelle KI |
+| `sabotages, sabotageTargets` | Sabotagen (Terroristen-Schild umgehängt) und ihre Ziele als `Tag:Spieler;…`, nur aktuelle KI |
+| `productions` | gestartete Eigenproduktionen, nur aktuelle KI |
 | `minutes, aiTicks, aiMaxQueue` | Spielminuten des Tages, davon von der KI verarbeitete Ticks, größte Ereignis-Warteschlange (Kontrolle fürs Tempo) |
 
 KI-Rechenzeit: Spätere Aufgaben vergleichen `aiTickMs` aus dieser CSV

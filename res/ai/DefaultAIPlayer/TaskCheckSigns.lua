@@ -62,6 +62,14 @@ function JobCheckRoomSigns:Prepare(pParams)
 
 end
 
+-- production budget (TaskScripts.ProductionBudget) against the rent
+function JobCheckRoomSigns.StudioWorthRenting(roomId)
+	local room = TVT.GetRoom(roomId)
+	local rent = 0
+	if room ~= nil then rent = room.GetRent() end
+	return AIEvaluate.StudioWorthRenting(TaskScripts.ProductionBudget(getPlayer(), ""), rent)
+end
+
 function JobCheckRoomSigns:Tick()
 	local scheduleRoomBoardTask = false
 	local forceChangeSigns = false
@@ -96,13 +104,24 @@ function JobCheckRoomSigns:Tick()
 	end
 
 	--trigger changing enemy room signs
-	if scheduleRoomBoardTask == false and self.Task.terrorLevel >=3 then
-		if math.random(0,100) > 70 then
+	-- (one decision per attack wave, so the chance is the personality's
+	-- and not grown by repeated visits)
+	if self.Task.terrorLevel < 3 then
+		self.Task.sabotageDecided = false
+	elseif scheduleRoomBoardTask == false and self.Task.sabotageDecided ~= true then
+		self.Task.sabotageDecided = true
+		if TaskRoomBoard.WantsSabotage() then
 			scheduleRoomBoardTask = true
 			forceChangeSigns = true
 		end
 	end
 
+	-- own productions need a (big enough) studio: rent one only when the
+	-- planned production budget is worth its rent
+	if rentableStudioSize > getPlayer().maxStudioSize and not JobCheckRoomSigns.StudioWorthRenting(rentableStudieId) then
+		self:LogInfo("rentable studio not worth it for the production plans")
+		rentableStudioSize = 0
+	end
 	if rentableStudioSize > getPlayer().maxStudioSize then
 		local ra = getPlayer().TaskList[_G["TASK_ROOMAGENCY"]]
 		if ra ~= nil then
