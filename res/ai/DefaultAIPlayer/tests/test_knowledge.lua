@@ -82,8 +82,6 @@ function Test_TrailerValue()
 	local saturated = { audience = 3000000, airedBefore = 5, mod = 0.95, hoursUntil = 5 }
 	local best = AIEvaluate.BestTrailerTarget(0.05, { saturated, near_ }, 0.1)
 	LuaTest.AssertEquals(near_, best, "the film the trailer still helps")
-	assert(AIEvaluate.TrailerBeatsAd(1000, 500), "trailer worth twice the ad")
-	assert(not AIEvaluate.TrailerBeatsAd(1000, 900), "ad worth almost as much")
 end
 
 
@@ -168,5 +166,5 @@ function Test_SkillGating()
 	end
 	assert(count("hard") > count("normal") and count("normal") > count("easy"), "hard > normal > easy")
 	local old = AISkill(); old.level = "hard"
-	assert(AISkill.Uses(old, "useHeadToHead"), "old save falls back to the preset")
+	assert(AISkill.Uses(old, "useAudienceFlow"), "old save falls back to the preset")
 end

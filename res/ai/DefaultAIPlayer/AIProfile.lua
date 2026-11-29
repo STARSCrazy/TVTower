@@ -72,12 +72,12 @@ AISkill.PRESETS = {
 	-- today's AI: BrainSpeed 4-6, threshold 19, noise 0.75-1.25
 	normal = { brainSpeed = {4, 6}, startTaskAtPriority = 19, priorityNoise = 0.25, planDays = 2, mistakeRate = 0,
 	           useSlotImprovement = true, useROIExpansion = true, useAdAssignment = true,
-	           useTopicalityCut = true, useNewsSequence = true, useOpponentGroups = true, useNiche = true,
-	           useTrailerPlan = true, useExperience = true, useAudienceFlow = false, useHeadToHead = false },
+	           useTopicalityCut = true, useNewsSequence = false, useOpponentGroups = false, useNiche = false,
+	           useTrailerPlan = true, useExperience = false, useAudienceFlow = false, useHeadToHead = false },
 	hard   = { brainSpeed = {9, 10}, startTaskAtPriority = 15, priorityNoise = 0.05, planDays = 3, mistakeRate = 0,
 	           useSlotImprovement = true, useROIExpansion = true, useAdAssignment = true,
 	           useTopicalityCut = true, useNewsSequence = true, useOpponentGroups = true, useNiche = true,
-	           useTrailerPlan = true, useExperience = true, useAudienceFlow = true, useHeadToHead = true }
+	           useTrailerPlan = true, useExperience = true, useAudienceFlow = true, useHeadToHead = false }
 }
 
 -- the game knowledge switches:

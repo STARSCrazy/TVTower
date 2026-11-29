@@ -1873,8 +1873,6 @@ AIEvaluate.TRAILER_TARGET_HOURS = 36
 -- audience gain counted for the first prime-time run of a licence that
 -- gets planned trailers (licence worth): about two day-time trailers
 AIEvaluate.TRAILER_PLAN_GAIN = 0.08
--- a trailer replaces a weak ad when it is worth this many times the ad
-AIEvaluate.TRAILER_AD_MARGIN = 1.5
 
 
 -- relative audience gain of the target broadcast from one more trailer
@@ -1909,11 +1907,6 @@ function AIEvaluate.BestTrailerTarget(quote, targets, moneyPerViewer)
 end
 
 
--- whether a trailer of that value should replace an ad of that value
--- (an ad that can run later in another slot is worth little here)
-function AIEvaluate.TrailerBeatsAd(trailerValue, adValue)
-	return (trailerValue or 0) > AIEvaluate.TRAILER_AD_MARGIN * math.max(0, adValue or 0)
-end
 
 
 
