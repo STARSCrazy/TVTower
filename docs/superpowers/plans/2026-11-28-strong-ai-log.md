@@ -493,3 +493,65 @@ Logging-Kopien außerhalb des Repos, 8 Spiele × 14 Tage. Pro Stunde mitgeschrie
 
 - Hart gegen normal: 23 gültige Läufe, ein Lauf hing in der Engine.
 - Hart liegt an Tag 7 nicht mehr signifikant zurück.
+
+## 2026-11-29 – Task 7: Werbung und Finanzen
+
+**Umgesetzt** (Commits 52a3235f, a5366fb6, 805e3b8f, 190dd4db; alles hinter den Skill-Schaltern `useAdAssignment` und `useROIExpansion`, klassische Skills unverändert)
+
+- **Werbeverträge nach Wert** (`AIEvaluate.ContractValue`): Gewinn gegen Strafe mal Ausfallwahrscheinlichkeit in den eigenen Slots, die Strafe wiegt je nach `risk` schwerer. Zielgruppen-, Genre- und Flag-Verträge werden genommen, wenn sie in die eigenen Slots passen. Der Münzwurf in TaskAdAgency folgt `risk` (7 % pro Punkt).
+- **Zuteilung** (`AIEvaluate.AssignContracts`): Muss-Verträge zuerst, dann nach Ertrag pro Zuschauer. Slots ohne Zuteilung laufen wie bisher. Ein Fehler wurde gefunden: Um 0 Uhr zählte `hour - 1` alle Spots als schon gesendet, daher „0 Verträge mit offenen Spots“.
+- **Dauerwerbesendungen**: nie verboten, die Entscheidung fällt nach Wert. Für jede belegte Stunde wird gegen Programm plus Werbung gerechnet, mit Imagekosten. Eine Schaltmarge von 15 % verhindert Hin-und-her-Wechsel. Entscheidungen werden pro Spielstunde zwischengespeichert.
+- **Kredit nach Bedarf** (`CreditNeed`, `CreditRepay`): Kredit gibt es nur für geplante Käufe und fällige Fixkosten. Getilgt wird, was über Fixkosten, Planung und 400.000 Reserve hinausgeht.
+- **Sender nach Rendite** (`StationROI`): eigene Werbeeinnahmen pro Empfänger über 28/21/14 Tage, abzüglich Preis, Laufkosten und Zinsen. Früher Ausbau wird höher gewichtet. Ein Sender wird nur gekauft oder geplant, wenn Geld plus Kreditrahmen danach über der Krisen-Ausstiegsschwelle bleiben (`PurchaseFinanceable`).
+- **Nachrichten nach Wert pro Preis** (`NewsValue`, `RankNews`): Abos, die zwei Tage ungenutzt bleiben, werden herabgestuft und vier Tage nicht wieder erhöht.
+- **Krisenmodus** (`UpdateCrisis`):
+  - Eintritt, wenn Geld plus Kreditrahmen unter einen Tag Fixkosten fallen oder die Schulden über das hinausgehen, was `risk` erlaubt.
+  - Austritt mit Hysterese: zwei Tage Fixkosten über mehrere Stunden.
+  - Hohes `risk` tritt später ein und früher aus.
+  - In der Krise: keine Sender, keine Auktionen, nur Notfüller, Verkauf der schlechtesten Lizenzen und Verlustsender, nur sichere Verträge, Nachrichtenabos kündigen.
+  - Ein- und Austritte stehen im Log und in der Bench-CSV.
+- **Task-6-Nachträge**:
+  - Slotwerte haben eine Versionsnummer (bei Prognose-Reset, Phasenwechsel und mehr als 5 % Änderung bei Geld pro Zuschauer).
+  - Der Mitternachtsboden nutzt die vollen Tagesfixkosten.
+  - `allowedAt` gilt nicht für Live-Lizenzen.
+- **Bench-CSV**: neue Spalten penalties, adIncome, creditInterest, stations, crisisEntries, crisisHours.
+
+**Unterwegs gefunden** (Iterationen 8 × 14 gegen task6)
+
+- Die Krise am ersten Tag kam von der Tilgung des Startkredits. Jetzt zählt die Liquidität, also Geld plus Kreditrahmen.
+- Der Wert als Sortierung in der Agentur kostete Werbeeinnahmen. Jetzt dient er nur als Filter, die alte Reihenfolge bleibt.
+- Eine Zuteilung in Zeitreihenfolge war klar schlechter (−1,18, signifikant) und wurde verworfen.
+- **Kreditspirale ab Tag 28** (erste Endserie):
+  - Kredit im Schnitt 2,2 Mio. an Tag 28 und 28 Mio. an Tag 56, höchstens 99 Mio.
+  - Ursache 1: Die Reserve wuchs mit den Tagesausgaben.
+  - Ursache 2: Große geplante Sender nahmen den ganzen Kreditrahmen und lösten nach dem Kauf eine Krise aus.
+  - Behoben in 190dd4db.
+
+**Endserien** (Stand 190dd4db, `--per-metric`; ein Lauf in vst6 und einer in long hingen in der Engine mit allen KIs idle, nicht in Lua)
+
+| Vergleich | Score Tag 14 | Score Tag 28 / 56 | aiTickMs Tag 28 |
+|---|---|---|---|
+| t7 gegen task6, 24 × 28 | −0,209, n. s. | −0,008, n. s.; Nettowert +697 k signifikant | +12,4 % |
+| Referenz gegen t7, 24 × 28 | +0,497, **signifikant** | +0,249, n. s.; Nettowert t7 +1,05 Mio. signifikant | +32 % |
+| hart gegen normal, 24 × 14 | +0,056, n. s. | – | −0,5 % |
+| klassisch, Referenz gegen t7, 5 × 14 | −0,612, n. s. (t7 vorn) | – | ±0 |
+| t7 gegen task6, 8 × 56 | −0,297, n. s. | Tag 28 −0,014, Tag 56 −0,256, beide n. s.; Image an Tag 56 signifikant schlechter | Tag 56 −2,5 % |
+
+**Finanzen und Überleben an Tag 28** (Schnitt pro Spieler; Mindestgeld und Höchstkredit über das ganze Spiel)
+
+| Serie | Strafen | Werbeeinnahmen | Kreditzinsen | Sender | Reichweite | Krisen | Pleiten | Mindestgeld | Höchstkredit |
+|---|---|---|---|---|---|---|---|---|---|
+| vst6 t7 | 151 k | 31,2 Mio. | 331 k | 14,7 | 8,2 Mio. | 0,50 (8,7 h) | 0 | 48 k | 1,58 Mio. |
+| vst6 task6 | 445 k | 35,5 Mio. | 544 k | 17,4 | 9,1 Mio. | – | 0 | −522 k | 1,88 Mio. |
+| vsref t7 | 177 k | 31,7 Mio. | 338 k | 14,9 | 7,9 Mio. | 0,79 | 0 | 382 | 2,89 Mio. |
+| vsref Referenz | 438 k | 40,8 Mio. | 542 k | 19,7 | 10,2 Mio. | – | 0 | −413 k | 1,47 Mio. |
+| long t7 (Tag 56) | 2,24 Mio. | 242 Mio. | 1,20 Mio. | 52,0 | 42,3 Mio. | 3,57 (89 h) | 0 | 45 k | 7,79 Mio. |
+| long task6 (Tag 56) | 4,36 Mio. | 284 Mio. | 2,50 Mio. | 66,4 | 51,1 Mio. | – | 0 | −1,21 Mio. | 8,06 Mio. |
+
+**Bewertung**
+
+- t7 überlebt sicherer: in keiner Serie eine Pleite und nie deutlich im Minus. Strafen und Zinsen sind etwa halbiert, der Nettowert an Tag 28 ist höher.
+- Dafür bleibt die Reichweite zurück: weniger Sender und weniger Werbeeinnahmen.
+- Im Score ist das an Tag 28 neutral. An Tag 14 liegt t7 signifikant hinter der Referenz, die noch schummelt.
+- Das Ziel „besser an Tag 28“ ist nicht erreicht.
+- Nächster Hebel: `PurchaseFinanceable` und die ROI-Tage weniger vorsichtig einstellen.
