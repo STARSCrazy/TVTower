@@ -1067,8 +1067,6 @@ AIEvaluate.CREDIT_FINANCING_DAYS = 5
 -- money kept besides the fixed costs and planned purchases before
 -- repaying credit (licences, news, room for small purchases)
 AIEvaluate.CREDIT_OPERATING_RESERVE = 400000
--- share of yesterday's spending kept as operating reserve
-AIEvaluate.CREDIT_EXPENSE_SHARE = 0.5
 -- credit is taken in steps of this
 AIEvaluate.CREDIT_STEP = 10000
 -- days a station purchase is rated for by phase: early stations pay
@@ -1090,15 +1088,26 @@ end
 
 -- credit to repay now: what the money holds beyond the fixed costs of a
 -- day, the planned purchases and CREDIT_OPERATING_RESERVE (credit costs
--- interest every day, so it is repaid as soon as it is not needed). The
--- operating reserve is at least half of yesterday's spending (licences,
--- news, ...), so repaying does not stop the purchases of the day.
--- env: money, credit, dailyExpense (optional, yesterday's spending)
+-- interest every day, so it is repaid as soon as it is not needed).
+-- The reserve is flat: a reserve growing with the spending kept the
+-- credit forever late in the game (bench: credit 28M at day 56).
+-- env: money, credit
 function AIEvaluate.CreditRepay(env, fixedCosts24h, plannedSpend)
-	local reserve = math.max(AIEvaluate.CREDIT_OPERATING_RESERVE, AIEvaluate.CREDIT_EXPENSE_SHARE * (env.dailyExpense or 0))
-	local keep = math.max(0, fixedCosts24h or 0) + math.max(0, plannedSpend or 0) + reserve
+	local keep = math.max(0, fixedCosts24h or 0) + math.max(0, plannedSpend or 0) + AIEvaluate.CREDIT_OPERATING_RESERVE
 	local repay = math.floor(math.max(0, (env.money or 0) - keep) / AIEvaluate.CREDIT_STEP) * AIEvaluate.CREDIT_STEP
 	return math.max(0, math.min(repay, env.credit or 0))
+end
+
+
+-- can a purchase be paid with money and credit and still leave the
+-- liquidity (money + remaining credit line) at the crisis exit level?
+-- Without this check a large planned station took the whole credit line,
+-- was bought and started a crisis (bench: credit 10M+ at day 56).
+-- finance: money, creditAvailable, fixedCosts
+function AIEvaluate.PurchaseFinanceable(price, finance, personality)
+	local _, exitLevel = AIEvaluate.CrisisLevels(finance.fixedCosts or 0, personality)
+	local liquidity = (finance.money or 0) + math.max(0, finance.creditAvailable or 0)
+	return price <= liquidity - exitLevel
 end
 
 

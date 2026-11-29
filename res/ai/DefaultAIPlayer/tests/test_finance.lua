@@ -50,7 +50,7 @@ function Test_NoCreditWithoutNeed()
 	LuaTest.AssertEquals(500000, AIEvaluate.CreditRepay({ money = 2000000, credit = 500000 }, 100000, 0), "surplus repays all")
 	LuaTest.AssertEquals(0, AIEvaluate.CreditRepay({ money = 300000, credit = 500000 }, 100000, 0), "money is needed")
 	LuaTest.AssertEquals(150000, AIEvaluate.CreditRepay({ money = 650000, credit = 500000 }, 100000, 0), "only the surplus")
-	LuaTest.AssertEquals(100000, AIEvaluate.CreditRepay({ money = 2000000, credit = 500000, dailyExpense = 3600000 }, 100000, 0), "half of yesterday's spending stays")
+	LuaTest.AssertEquals(500000, AIEvaluate.CreditRepay({ money = 2000000, credit = 500000, dailyExpense = 30000000 }, 100000, 0), "high spending does not keep the credit")
 
 	-- the boss visit: early in the day without credit no credit is taken
 	-- any more (today's AI took the full credit every morning)
@@ -72,6 +72,19 @@ function Test_NoCreditWithoutNeed()
 	task = newBossVisit({ money = 2000000, credit = 500000 })
 	LuaTest.AssertEquals(0, task.TryToGetCredit, "no credit taken")
 	LuaTest.AssertEquals(500000, task.TryToRepayCredit, "credit repaid")
+end
+
+
+-- a purchase is financed only while money and the remaining credit
+-- line stay above the crisis exit level afterwards
+function Test_PurchaseFinanceableKeepsLiquidity()
+	local p = AIPersonality()
+	p.risk = 5
+	local finance = { money = 850000, creditAvailable = 1100000, fixedCosts = 800000 }
+	-- exit level at risk 5: 2 days of fixed costs = 1.6M
+	LuaTest.AssertEquals(true, AIEvaluate.PurchaseFinanceable(300000, finance, p), "small station")
+	LuaTest.AssertEquals(false, AIEvaluate.PurchaseFinanceable(1210000, finance, p), "would start a crisis")
+	LuaTest.AssertEquals(false, AIEvaluate.PurchaseFinanceable(8835000, finance, p), "far beyond money and credit")
 end
 
 
@@ -107,6 +120,8 @@ function Test_StationROINegativeSkipped()
 
 	-- the station job skips a station that does not pay
 	globalPlayer = { Skill = newSkill(true), Personality = AIPersonality(), phase = "mid", money = 2000000, hour = 10 }
+	local oldCreditAvailable = MY.GetCreditAvailable
+	MY.GetCreditAvailable = function() return 0 end
 	local task = LuaTest.NewInstance(TaskStationMap, { CurrentBudget = 1000000, LogLevel = LOG_OFF })
 	task.GetROIEnv = function(self) return { revenuePerReceiver = 0.02, reachWeight = 1, days = 21 } end
 	local job = LuaTest.NewInstance(JobBuyStation, { Task = task, LogLevel = LOG_OFF })
@@ -116,6 +131,10 @@ function Test_StationROINegativeSkipped()
 	assert(goodAttraction > 0, "paying station taken: " .. goodAttraction)
 	local betterAttraction = job:GetAttraction(newStation(500000, 4000000, 20000))
 	assert(betterAttraction > goodAttraction, "more return per money first")
+	-- a paying station that money and credit cannot pay without a crisis
+	globalPlayer.money = 550000
+	assert(job:GetAttraction(newStation(500000, 3000000, 20000)) < 0, "not financeable: skipped")
+	MY.GetCreditAvailable = oldCreditAvailable
 end
 
 

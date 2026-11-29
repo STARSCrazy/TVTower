@@ -83,7 +83,7 @@ function TaskBoss:BeforeBudgetSetup()
 	if TaskBoss.UsesCreditNeed() then
 		-- credit costs interest every day: repay what is not needed
 		self.BudgetWeight = 0
-		local repay = AIEvaluate.CreditRepay({ money = money, credit = MY.GetCredit(-1), dailyExpense = (player.Budget and player.Budget.LastDayExpense) or 0 }, TaskBoss.DailyFixedCosts(), TaskBoss.PlannedSpend())
+		local repay = AIEvaluate.CreditRepay({ money = money, credit = MY.GetCredit(-1) }, TaskBoss.DailyFixedCosts(), TaskBoss.PlannedSpend())
 		self.NeededInvestmentBudget = repay
 		if repay > 0 then self.InvestmentPriority = 1 else self.InvestmentPriority = 0 end
 		return
@@ -167,7 +167,7 @@ function JobCheckCredit:Prepare(pParams)
 		local credit = MY.GetCredit(-1)
 		self.Task.TryToGetCredit = AIEvaluate.CreditNeed({ money = money, creditAvailable = creditAvailable }, planned, fixedCosts)
 		if self.Task.TryToGetCredit == 0 then
-			self.Task.TryToRepayCredit = AIEvaluate.CreditRepay({ money = money, credit = credit, dailyExpense = (player.Budget and player.Budget.LastDayExpense) or 0 }, fixedCosts, planned)
+			self.Task.TryToRepayCredit = AIEvaluate.CreditRepay({ money = money, credit = credit }, fixedCosts, planned)
 		end
 		if self.Task.TryToGetCredit > 0 or self.Task.TryToRepayCredit > 0 then
 			self:LogInfo(string.format("credit: money=%d credit=%d planned=%d fixedCosts=%d -> take %d repay %d", money, credit, planned, fixedCosts, self.Task.TryToGetCredit, self.Task.TryToRepayCredit))

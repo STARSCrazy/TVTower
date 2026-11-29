@@ -56,10 +56,6 @@ function BudgetManager:CalculateNewDayBudget()
 		self.CurrentExpense = 0
 	end
 	self.LastDayProfit = self.CurrentIncome - self.CurrentExpense
-	-- spending of the day without credit repayments (CreditRepay keeps
-	-- half of it as operating reserve)
-	self.LastDayExpense = self.CurrentSpending or 0
-	self.CurrentSpending = 0
 	self.CurrentIncome = 0
 	self.CurrentExpense = 0
 	-- ad and infomercial income per day (smoothed: contracts pay when
@@ -104,7 +100,7 @@ function BudgetManager:UpdateBudget(money)
 		local need = AIEvaluate.CreditNeed({ money = money, creditAvailable = bossTask.GuessCreditAvailable or 0 }, planned, fixedCosts)
 		if need > 0 then
 			if money <= 0 and player.hour > 5 then bossTask.SituationPriority = 15 else bossTask.SituationPriority = 8 end
-		elseif AIEvaluate.CreditRepay({ money = money, credit = MY.GetCredit(-1), dailyExpense = (player.Budget and player.Budget.LastDayExpense) or 0 }, fixedCosts, planned) > 0 then
+		elseif AIEvaluate.CreditRepay({ money = money, credit = MY.GetCredit(-1) }, fixedCosts, planned) > 0 then
 			bossTask.SituationPriority = 3
 		end
 	elseif bossTask ~= nil and bossTask.GuessCreditAvailable > 0 then
@@ -250,9 +246,6 @@ function BudgetManager:OnMoneyChanged(value, reason, reference)
 		end
 	end
 
-	if value < 0 and reason ~= TVT.Constants.PlayerFinanceEntryType.CREDIT_REPAY then
-		self.CurrentSpending = (self.CurrentSpending or 0) - value
-	end
 	if reason == TVT.Constants.PlayerFinanceEntryType.EARN_ADPROFIT or reason == TVT.Constants.PlayerFinanceEntryType.EARN_INFOMERCIALREVENUE then
 		self.CurrentAdIncome = (self.CurrentAdIncome or 0) + value
 	end

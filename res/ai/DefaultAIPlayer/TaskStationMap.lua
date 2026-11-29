@@ -609,10 +609,15 @@ function JobBuyStation:GetROIAttraction(env, tempStation, totalprice, price, exc
 	}
 	local roi = AIEvaluate.StationROI(env, station, env.days or AIEvaluate.StationDays(player.phase))
 	local attraction = roi / math.max(1, totalprice)
+	local financeable = AIEvaluate.PurchaseFinanceable(totalprice, { money = player.money or 0, creditAvailable = MY.GetCreditAvailable(), fixedCosts = fixedCosts }, player.Personality)
 	if tempStation:CanSignContract() == 0 then
 		attraction = -3
 	elseif roi <= 0 then
 		attraction = -2
+	elseif not financeable then
+		-- not even money and credit pay it without a crisis: neither
+		-- bought nor planned (no credit is taken for it)
+		attraction = -1
 	elseif totalprice > self.Task.CurrentBudget then
 		if self.Task.PlannedSpendDay ~= TVT.GetDay() or self.Task.PlannedSpend == nil or totalprice < self.Task.PlannedSpend then
 			self.Task.PlannedSpend = totalprice
