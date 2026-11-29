@@ -589,7 +589,7 @@ Drei Regeländerungen für alle Spieler, Mensch und KI, auf Manuels Wunsch. Die 
 | Zuwachs je Trailer | Quote × 0,9 × 0,98^n | Quote × 2,25 × 0,85^(Trailer davor) |
 | Prime-Trailer (8 % Quote) | +3,6 % Zuschauer | +9 % |
 | Obergrenze | Mod 1,0 = +50 % | unverändert |
-| Abklingen | keins | −22 % je Tag (beim Tageswechsel) |
+| Abklingen | keins | −22 % je 24 Stunden seit dem Trailer, stündlich angewandt (Korrektur d9a22ddd) |
 | Zurücksetzen | bei Ausstrahlung | unverändert |
 
 - Nebenbei behoben: Der Zähler der Trailer seit der letzten Ausstrahlung wurde unter dem Besitzer der Programmdaten gespeichert, nicht unter dem Sender. Das Nachlassen 0,98^n griff deshalb nie.
