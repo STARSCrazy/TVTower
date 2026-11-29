@@ -30,6 +30,10 @@ local evaluationEnv = nil
 -- the audience flow (FlowPredecessor), kept for the game hour
 local newsEstimate = { key = nil, attraction = nil }
 local flowPredecessors = { key = nil, byKey = {} }
+-- per game hour: the opponents' target group strings for the predictor
+-- (playerID:hour -> string or false) and ContractEndsBefore results
+local groupStrings = { key = nil, byKey = {} }
+local contractEnds = { key = nil, byKey = {} }
 
 _G["TaskSchedule"] = class(AITask, function(c)
 	AITask.init(c)	-- must init base!
@@ -1005,6 +1009,20 @@ end
 function TaskSchedule:ContractEndsBefore(contract, day, hour)
 	local endDay, endHour = FixDayAndHour(day, hour - 1)
 	local nowDay, nowHour = TVT.GetDay(), TVT.GetDayHour()
+	-- kept for the game minute: planning ads changes the count
+	local now = TVT.GetTimeGoneInMinutes()
+	if contractEnds.key ~= now then contractEnds = { key = now, byKey = {} } end
+	local cacheKey = contract.GetID() .. ":" .. (endDay * 24 + endHour)
+	local known = contractEnds.byKey[cacheKey]
+	if known == nil then
+		known = self:ContractEndsBeforeUncached(contract, endDay, endHour, nowDay, nowHour)
+		contractEnds.byKey[cacheKey] = known
+	end
+	return known
+end
+
+
+function TaskSchedule:ContractEndsBeforeUncached(contract, endDay, endHour, nowDay, nowHour)
 	local planned = 0
 	if endDay * 24 + endHour >= nowDay * 24 + nowHour then
 		planned = TVT.of_GetBroadcastMaterialProgrammedCountInTimeSpan(contract, TVT.Constants.BroadcastMaterialType.ADVERTISEMENT, nowDay, nowHour, endDay, endHour)
@@ -1854,13 +1872,25 @@ function TaskSchedule:RunAudiencePrediction(broadcast, day, hour, block, previou
 
 	-- the predictor keeps the opponents' attractions: only changed
 	-- strengths are set (each costs a string conversion and new engine objects)
+	local now = TVT.GetDay() * 24 + TVT.GetDayHour()
+	if groupEnv ~= nil and groupStrings.key ~= now then groupStrings = { key = now, byKey = {} } end
 	for playerID, strength in pairs(opponents) do
-		local groups = groupEnv and AIEvaluate.OpponentGroupStrengths(groupEnv, playerID, hour)
 		local key = strength
-		if groups ~= nil then
-			local parts = {}
-			for i, value in ipairs(groups) do parts[i] = string.format("%.4f", value) end
-			key = table.concat(parts, ",")
+		local groups = nil
+		if groupEnv ~= nil then
+			local cacheKey = playerID .. ":" .. hour .. ":" .. strength
+			groups = groupStrings.byKey[cacheKey]
+			if groups == nil then
+				local values = AIEvaluate.OpponentGroupStrengths(groupEnv, playerID, hour)
+				groups = false
+				if values ~= nil then
+					local parts = {}
+					for i, value in ipairs(values) do parts[i] = string.format("%.4f", value) end
+					groups = table.concat(parts, ",")
+				end
+				groupStrings.byKey[cacheKey] = groups
+			end
+			if groups then key = groups else groups = nil end
 		end
 		if predictorStrengths[playerID] ~= key then
 			if groups ~= nil then
