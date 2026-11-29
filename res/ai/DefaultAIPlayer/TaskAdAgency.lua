@@ -136,6 +136,97 @@ end
 
 
 
+-- the offers worth signing by AIEvaluate.ContractValue, best value per
+-- spot first: list of {contract, value, fail}. Offers whose value is not
+-- positive are dropped (special contracts the slots cannot carry, target
+-- groups that do not watch); in a crisis also risky ones.
+function TaskAdAgency.RankOffers(env, offers, slots, personality, skill)
+	local ranked = {}
+	for _, contract in pairs(offers) do
+		if contract ~= nil then
+			local value, fail = AIEvaluate.ContractValue(env, contract, slots, personality, skill)
+			if value > 0 and (not env.crisis or fail <= AIEvaluate.CrisisMaxFail(personality)) then
+				table.insert(ranked, { contract = contract, value = value, fail = fail })
+			end
+		end
+	end
+	table.sort(ranked, function(a, b) return a.value > b.value end)
+	return ranked
+end
+
+
+-- whether offers are chosen by AIEvaluate.ContractValue (skill switch)
+function TaskAdAgency.UsesContractValue()
+	local player = getPlayer()
+	return player ~= nil and player.Skill ~= nil and player.Skill.useAdAssignment == true
+end
+
+
+-- the ad slots an offer could use, from the own audiences of yesterday
+-- (per broadcast hour, all target groups). Genre and flags come from the
+-- programme planned today at that hour (the days ahead are planned alike);
+-- without one only contracts without genre/flag limits count the slot.
+function TaskAdAgency:GetOfferSlots()
+	local player = getPlayer()
+	local slots = {}
+	local stats = player.Stats and player.Stats.BroadcastStatistics
+	local audiences = stats and stats.hourlyProgrammeAudience
+	if audiences == nil then return slots end
+	local today = TVT.GetDay()
+	local yesterday = today - 1
+	local plan = MY.GetProgrammePlan()
+	for hour = 0, 23 do
+		local entry = audiences[tostring(yesterday) .. string.format("%02d", hour)]
+		if entry ~= nil and entry.Audience ~= nil and TVT.Rules.IsBroadcastHour(hour) == 1 then
+			local audience = entry.Audience
+			local known = {}
+			local slot = {
+				audienceFor = function(targetGroup)
+					targetGroup = targetGroup or 0
+					local value = known[targetGroup]
+					if value == nil then
+						if targetGroup <= 0 then value = audience.GetTotalSum() else value = audience.GetTotalValue(targetGroup) end
+						known[targetGroup] = value
+					end
+					return value
+				end
+			}
+			local programme = plan.GetProgramme(today, hour)
+			if programme ~= nil and programme.isType(TVT.Constants.BroadcastMaterialType.PROGRAMME) == 1 and programme.licence ~= nil then
+				slot.genre = AIEvaluate.ProgrammeGenreOf(programme.licence)
+				slot.flags = AIEvaluate.ProgrammeFlagsOf(programme.licence)
+			end
+			table.insert(slots, slot)
+		end
+	end
+	return slots
+end
+
+
+-- values of the agency's offers (contract ID -> {value, fail}), worked
+-- out once per visit; openSpots: unsent spots of the own contracts
+function TaskAdAgency:RateOffers(openSpots)
+	local player = getPlayer()
+	self.offerValues = {}
+	local slots = self:GetOfferSlots()
+	if #slots == 0 then return end
+	local env = { me = TVT.ME, openSpots = openSpots, crisis = AIEvaluate.InCrisis(player) }
+	for _, contract in pairs(self.SpotsInAgency or {}) do
+		if contract ~= nil then
+			local value, fail = AIEvaluate.ContractValue(env, contract, slots, player.Personality, player.Skill)
+			self.offerValues[contract.GetID()] = { value = value, fail = fail }
+		end
+	end
+end
+
+
+-- value entry of an offer (nil: not rated, e.g. no audiences yet)
+function TaskAdAgency:OfferValue(contract)
+	if self.offerValues == nil then return nil end
+	return self.offerValues[contract.GetID()]
+end
+
+
 function TaskAdAgency.SortAdContractsByAttraction(list, penalties)
 	if (table.count(list) > 1) then
 		-- precache complex weight calculation
@@ -380,6 +471,9 @@ function SignRequisitedContracts:Prepare(pParams)
 	self.Player = getPlayer()
 	if self.Player.blocksCount < 72 then self.lowAudienceFactor = 0.0025 end
 	self.SpotRequisitions = self.Player:GetRequisitionsByTaskId(_G["TASK_ADAGENCY"])
+	self.useValue = TaskAdAgency.UsesContractValue()
+	self.Task.crisis = AIEvaluate.InCrisis(self.Player)
+	if self.useValue then self.Task:RateOffers(SignContracts.GetUnsentSpotCount(self)) end
 end
 
 function SignRequisitedContracts:Tick()
@@ -520,15 +614,22 @@ function SignRequisitedContracts:SignMatchingContracts(requisition, guessedAudie
 		local spotCount = adContract.GetSpotCount()
 		local spotsLeft = spotCount - neededSpotCount
 		local targetGroup = adContract.GetLimitedToTargetGroup()
+		-- value mode: target group/genre/flag contracts are judged by their
+		-- value (feasible in the own slots or not) instead of being skipped
+		local rated = self.useValue and self.Task:OfferValue(adContract)
 
 		--self:LogInfo("considering " .. adContract.getTitle() .. " " .. adContract.GetMinAudience(TVT.ME))
 		if tooLow == true then
 			self:LogDebug("ignoring fallback requisition for audience".. audienceTotal)
-		elseif targetGroup == 1 then
+		elseif rated and (rated.value <= 0 or (self.Task.crisis and rated.fail > AIEvaluate.CrisisMaxFail(self.Player.Personality))) then
+			self:LogDebug("ignoring contract without value: " .. adContract.GetTitle())
+		elseif rated and spotsLeft > 0 and rated.fail > AIEvaluate.SurplusFailLimit(self.Player.Personality, spotsLeft) then
+			self:LogDebug("ignoring contract: surplus spots too risky")
+		elseif targetGroup == 1 and not rated then
 			self:LogDebug("ignoring children contract")
-		elseif targetGroup == 32 and (veryhard == true or spotCount > 2 or spotsLeft > 0) then
+		elseif targetGroup == 32 and not rated and (veryhard == true or spotCount > 2 or spotsLeft > 0) then
 			self:LogDebug("ignoring manager contract")
-		elseif adContract.GetLimitedToProgrammeGenre() > 0 or adContract.GetLimitedToProgrammeFlag() > 0 or adContract.GetForbiddenProgrammeFlag() > 0 then
+		elseif not rated and (adContract.GetLimitedToProgrammeGenre() > 0 or adContract.GetLimitedToProgrammeFlag() > 0 or adContract.GetForbiddenProgrammeFlag() > 0) then
 			self:LogDebug("ignoring contract with genre limit")
 		elseif blocks < 72 and easy ~= true and spotCount > 4 then
 			self:LogDebug("ignoring contract with too many blocks")
@@ -553,7 +654,8 @@ function SignRequisitedContracts:SignMatchingContracts(requisition, guessedAudie
 				end
 				if fallBackMode == 0 then
 					--always sign still causes too many penalties - randomize
-					if self.Player.difficulty ~= "hard" and spotsLeft < 2 and spotsLeft < daysToFinish and math.random(0,100) > 60 then doSign = true end
+					--(the chance follows the personality's risk)
+					if spotsLeft < 2 and spotsLeft < daysToFinish and math.random(0,100) < AIEvaluate.RiskSignChance(self.Player.Personality) then doSign = true end
 				elseif fallBackMode == 1 then
 					if spotsLeft < 2 and spotsLeft < daysToFinish and math.random(0,100) > 30 then doSign = true end
 				else
@@ -736,6 +838,12 @@ end
 --explicitly look for prime spots (one or two extra for late high audience)
 function SignContracts:ShouldSignContract(contract)
 	local spotMinAudience = contract.GetTotalMinAudience(TVT.ME)
+	-- value mode: a "good" contract is one with value and little risk
+	-- (also target group/genre/flag contracts the slots can carry)
+	local rated = TaskAdAgency.UsesContractValue() and self.Task:OfferValue(contract)
+	if rated and (rated.value <= 0 or rated.fail > AIEvaluate.GoodContractFailLimit(self.player.Personality, AIEvaluate.InCrisis(self.player))) then
+		return 0
+	end
 
 	local spotCount = contract.GetSpotCount()
 	local achieved = 0
@@ -743,7 +851,9 @@ function SignContracts:ShouldSignContract(contract)
 	local achievedOnlyDuringPrime = true
 	local targetGroup = contract.GetLimitedToTargetGroup()
 	local maxAllowed = 4
-	if targetGroup == 1 then --children
+	if rated then
+		-- feasible by its value: target group/genre/flag contracts too
+	elseif targetGroup == 1 then --children
 		maxAllowed = 0
 	elseif targetGroup == 2 or targetGroup == 32 then -- teenagers, managers
 		maxAllowed = 2

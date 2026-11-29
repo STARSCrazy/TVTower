@@ -559,9 +559,10 @@ function Test_EmergencyBuyIgnoresReserve()
 end
 
 
--- an emergency purchase must not overdraw the account at midnight: the
--- part of the fixed-cost reserve due by the hour stays (nothing in the
--- morning, all of it at night); the expansion share is still given up
+-- a purchase must not overdraw the account at midnight: the part of the
+-- day's fixed costs due by the hour stays in any case (nothing in the
+-- morning, all of them at night - they are paid in full at midnight);
+-- an emergency purchase still gives up the reserve beyond that
 function Test_EmergencyBuyKeepsMidnightCosts()
 	local p = newPersonality()
 	p.expansionDrive = 5
@@ -570,17 +571,19 @@ function Test_EmergencyBuyKeepsMidnightCosts()
 	LuaTest.AssertNear(16 / 24, AIEvaluate.FixedCostsDayShare(12), 0.0001, "noon")
 	LuaTest.AssertEquals(1, AIEvaluate.FixedCostsDayShare(21), "night: all of it")
 	LuaTest.AssertEquals(0, AIEvaluate.BuyReserve(300000, fixedCosts, p, 0, 6), "empty archive in the morning: no reserve")
-	LuaTest.AssertNear(AIEvaluate.RESERVE_DAYS * fixedCosts, AIEvaluate.BuyReserve(300000, fixedCosts, p, 0, 21), 0.01, "empty archive at night: fixed costs stay")
-	assert(AIEvaluate.BuyReserve(300000, fixedCosts, p, 0, 21) < AIEvaluate.BuyReserve(300000, fixedCosts, p, 200, 21), "never above the full reserve")
-	LuaTest.AssertNear(AIEvaluate.BuyReserve(300000, fixedCosts, p, 200), AIEvaluate.BuyReserve(300000, fixedCosts, p, 200, 21), 0.01, "full stock: hour does not matter")
+	LuaTest.AssertNear(fixedCosts, AIEvaluate.BuyReserve(300000, fixedCosts, p, 0, 21), 0.01, "empty archive at night: the full fixed costs stay")
+	LuaTest.AssertNear(fixedCosts, AIEvaluate.BuyReserve(300000, fixedCosts, p, 200, 21), 0.01, "full stock at night: the fixed costs are above the reserve")
+	LuaTest.AssertNear(AIEvaluate.BuyReserve(300000, fixedCosts, p, 200), AIEvaluate.BuyReserve(300000, fixedCosts, p, 200, 6), 0.01, "full stock in the morning: the reserve")
 	LuaTest.AssertNear(AIEvaluate.BuyReserve(300000, fixedCosts, p, 4), AIEvaluate.BuyReserve(300000, fixedCosts, p, 4, 6), 0.01, "without hour: as in the morning")
+	-- a big account: the reserve (half a day + expansion share) is above the costs due at noon
+	LuaTest.AssertNear(AIEvaluate.BuyReserve(5000000, fixedCosts, p, 200), AIEvaluate.BuyReserve(5000000, fixedCosts, p, 200, 12), 0.01, "reserve above the share due")
 
-	-- the filler costs 60k: at night 300k do not leave the 500k due at midnight
+	-- the filler costs 60k: at night 300k do not leave the 1M due at midnight
 	LuaTest.AssertEquals(1, buyTickWithStock(4, 300000, 6), "morning: buys the filler")
 	LuaTest.AssertEquals(0, buyTickWithStock(4, 300000, 21), "night: would overdraw at midnight")
-	-- 570k: the fixed costs stay covered (510k left), the full reserve (557k) would not be
-	LuaTest.AssertEquals(1, buyTickWithStock(4, 570000, 21), "night with the fixed costs covered: buys")
-	LuaTest.AssertEquals(0, buyTickWithStock(200, 570000, 21), "full archive keeps the full reserve")
+	LuaTest.AssertEquals(0, buyTickWithStock(4, 1050000, 21), "night: 990k left are below the 1M due")
+	LuaTest.AssertEquals(1, buyTickWithStock(4, 1070000, 21), "night with the fixed costs covered: buys")
+	LuaTest.AssertEquals(1, buyTickWithStock(200, 1070000, 21), "full archive: the costs due are the reserve at night")
 end
 
 
@@ -1011,4 +1014,28 @@ function Test_AuctionRatedOnlyWhenBidPossible()
 	nextBid = 500000
 	job:Tick()
 	LuaTest.AssertEquals(2, #rated, "next bid above the budget: not rated")
+end
+
+
+-- kept slot values follow the env's value version (money per viewer,
+-- phase, opponent estimate changed within the day); live licences keep
+-- no allowedAt (their live time decides)
+function Test_SlotValuesFollowValueVersion()
+	local stock = { newEngineLicence(1, 0.1, 2) }
+	local task, base, restore = newBuyVisit(stock)
+	local wrapped = TaskMovieDistributor.GetWrappedLicence(stock[1], false)
+	base.valueVersion = 1
+	wrapped.slotValues[4 * 24 + 20] = 12345
+	wrapped.slotValues.version = 1
+	LuaTest.AssertEquals(12345, AIEvaluate.SlotValue(base, wrapped, 4, 20, nil, newSkill()), "same version: kept value")
+	base.valueVersion = 2
+	assert(AIEvaluate.SlotValue(base, wrapped, 4, 20, nil, newSkill()) ~= 12345, "new version: value worked out again")
+	LuaTest.AssertEquals(2, wrapped.slotValues.version, "kept values now of the new version")
+	assert(wrapped.allowedAt ~= nil, "normal licence keeps allowedAt")
+
+	local live = newEngineLicence(2, 0.1, 2)
+	live.IsLive = function() return 1 end
+	local wrappedLive = TaskMovieDistributor.GetWrappedLicence(live, false)
+	LuaTest.AssertEquals(nil, wrappedLive.allowedAt, "live licence: no allowedAt")
+	restore()
 end

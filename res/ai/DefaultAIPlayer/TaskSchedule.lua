@@ -558,9 +558,20 @@ end
 function TaskSchedule:UpdateEvaluationEnv(env, hourKey)
 	local player = getPlayer()
 	env.hourKey = hourKey
+	local moneyPerViewer = self:GetMoneyPerViewer()
+	-- programme values kept with licences (slotValues) follow phase and
+	-- money per viewer: a new version drops them (AIEvaluate.SlotValue)
+	local lastMoney = env.moneyPerViewer
+	if env.phase ~= player.phase or lastMoney == nil
+	   or math.abs(moneyPerViewer - lastMoney) > AIEvaluate.VALUE_VERSION_MONEY_CHANGE * math.max(lastMoney, 0.0001) then
+		env.valueVersion = (env.valueVersion or 0) + 1
+	else
+		-- small changes: keep the old rate, so kept values stay consistent
+		moneyPerViewer = lastMoney
+	end
 	env.phase = player.phase
 	env.memory = player.Stats:GetOpponentMemory()
-	env.moneyPerViewer = self:GetMoneyPerViewer()
+	env.moneyPerViewer = moneyPerViewer
 
 	local opponentText = ""
 	for playerID, strength in pairs(AIEvaluate.OpponentStrengths(env, player.hour)) do
@@ -575,7 +586,11 @@ end
 function TaskSchedule.ForgetPredictions(licenceID, hour)
 	if evaluationEnv == nil then return end
 	local cache = evaluationEnv.predictionCache
-	if hour ~= nil then cache[hour] = nil end
+	if hour ~= nil then
+		cache[hour] = nil
+		-- the opponent estimate changed: kept slot values are outdated
+		evaluationEnv.valueVersion = (evaluationEnv.valueVersion or 0) + 1
+	end
 	if licenceID ~= nil then
 		for _, licences in pairs(cache) do
 			licences[licenceID] = nil
@@ -633,6 +648,13 @@ function TaskSchedule:GetLuaLicence(licence)
 		maxTopicality = licence.GetMaxTopicality(),
 		xrated = licence.GetData().IsXRated()
 	}
+end
+
+
+-- whether infomercials are chosen by value (skill switch useAdAssignment)
+function TaskSchedule:UsesInfomercialValue()
+	local player = getPlayer()
+	return player ~= nil and player.Skill ~= nil and player.Skill.useAdAssignment == true
 end
 
 
@@ -2015,6 +2037,10 @@ end
 
 function JobAdSchedule:Prepare(pParams)
 	self.plannedHours = 0
+	-- slot -> assigned contract (false: none) and the audience guesses of
+	-- the window (assignment mode, worked out on the first tick)
+	self.assigned = nil
+	self.guessed = nil
 	--up to 5 planning tries
 	self.planRunsLeft = self.planRuns
 
@@ -2061,6 +2087,10 @@ function JobAdSchedule:Tick()
 --	if self.planRunsLeft > 0 then
 		-- Add planRunsLeft checks
 
+		if self.plannedHours == 0 and self.assigned == nil and getPlayer().Skill ~= nil and getPlayer().Skill.useAdAssignment then
+			self:AssignContracts(broadcastSlots, planHours, currentHour)
+		end
+
 		if self.plannedHours < planHours then
 			for i=1, planSlots do
 				local slot = broadcastSlots[self.plannedHours + 1]
@@ -2070,7 +2100,13 @@ function JobAdSchedule:Tick()
 					--
 				else
 					if TVT.of_IsModifyableProgrammePlanSlot(TVT.Constants.BroadcastMaterialType.ADVERTISEMENT, slot.day, slot.hour) == TVT.RESULT_OK then
-						self:HandleSlot(slot.day, slot.hour)
+						local fixedDay, fixedHour = FixDayAndHour(slot.day, slot.hour)
+						local guess = self.guessed and self.guessed[fixedDay * 24 + fixedHour]
+						if guess ~= nil then
+							self:HandleSlot(slot.day, slot.hour, guess.audience, guess.predicted)
+						else
+							self:HandleSlot(slot.day, slot.hour)
+						end
 					end
 				end
 
@@ -2090,18 +2126,106 @@ end
 
 
 
-function JobAdSchedule:HandleSlot(day, hour, guessedAudience)
+-- Assignment mode: guesses the audience of every modifiable ad slot of
+-- the window once and assigns the open spots of the own contracts to them
+-- (AIEvaluate.AssignContracts: must-send first, then by value density)
+function JobAdSchedule:AssignContracts(broadcastSlots, planHours, currentHour)
+	local player = getPlayer()
+	local plan = MY.GetProgrammePlan()
+	self.assigned = {}
+	self.guessed = {}
+	local slots = {}
+	for i = 1, planHours do
+		local slot = broadcastSlots[i]
+		if slot ~= nil and not (slot.hour == currentHour and player.minute >= 55)
+		   and TVT.of_IsModifyableProgrammePlanSlot(TVT.Constants.BroadcastMaterialType.ADVERTISEMENT, slot.day, slot.hour) == TVT.RESULT_OK then
+			local fixedDay, fixedHour = FixDayAndHour(slot.day, slot.hour)
+			local programme = plan.GetProgramme(fixedDay, fixedHour)
+			local block = math.max(1, plan.GetProgrammeBlock(fixedDay, fixedHour))
+			self.Task.lastPredictedAudienceTotal = nil
+			local audience = self.Task:GuessedAudienceForHour(fixedDay, fixedHour, programme, block, false)
+			local key = fixedDay * 24 + fixedHour
+			self.guessed[key] = { audience = audience, predicted = self.Task.lastPredictedAudienceTotal }
+			local entry = { day = fixedDay, hour = fixedHour, key = key }
+			if programme ~= nil and programme.isType(TVT.Constants.BroadcastMaterialType.PROGRAMME) == 1 and programme.licence ~= nil then
+				entry.genre = AIEvaluate.ProgrammeGenreOf(programme.licence)
+				entry.flags = AIEvaluate.ProgrammeFlagsOf(programme.licence)
+			end
+			local known = {}
+			entry.audienceFor = function(targetGroup)
+				targetGroup = targetGroup or 0
+				local value = known[targetGroup]
+				if value == nil then
+					if targetGroup <= 0 then value = audience.GetTotalSum() else value = audience.GetTotalValue(targetGroup) end
+					known[targetGroup] = value
+				end
+				return value
+			end
+			table.insert(slots, entry)
+		end
+	end
+	if #slots == 0 then return end
+
+	local first = slots[1]
+	local contracts = {}
+	for _, contract in ipairs(self.Task:GetAllAdContracts()) do
+		-- spots still to place from the window on (sent and planned before count)
+		-- (hour -1 would not mean "the day before": fix day and hour first)
+		local beforeDay, beforeHour = FixDayAndHour(first.day, first.hour - 1)
+		local before = 0
+		if beforeDay >= contract.GetDaySigned() then
+			before = plan.GetAdvertisementsPlanned(contract, contract.GetDaySigned(), 0, beforeDay, beforeHour, 1)
+		end
+		local open = contract.GetSpotCount() - before
+		if open > 0 then
+			local spotCount = math.max(1, contract.GetSpotCount())
+			table.insert(contracts, {
+				contract = contract,
+				spots = open,
+				profitPerSpot = contract.GetProfit(TVT.ME) / spotCount,
+				minAudience = contract.GetMinAudience(TVT.ME),
+				targetGroup = contract.GetLimitedToTargetGroup(),
+				mustSend = contract.GetDaysLeft(-1) <= 0,
+				acuteness = contract.GetAcuteness(),
+				fits = function(i)
+					local s = slots[i]
+					if contract.GetDaysLeft(TVT.Rules.GetEveningDay(s.day, s.hour)) < 0 then return false end
+					return AIEvaluate.ContractFitsSlot(contract, s)
+				end
+			})
+		end
+	end
+
+	local assignment = AIEvaluate.AssignContracts({ me = TVT.ME }, contracts, slots, player.Skill)
+	local assignedCount = 0
+	for i, s in ipairs(slots) do
+		local entry = assignment[i]
+		if entry ~= nil then
+			self.assigned[s.key] = entry.contract
+			assignedCount = assignedCount + 1
+		else
+			self.assigned[s.key] = false
+		end
+	end
+	self:LogInfo("ad assignment: " .. assignedCount .. " of " .. #slots .. " slots, " .. #contracts .. " contracts with open spots")
+end
+
+
+function JobAdSchedule:HandleSlot(day, hour, guessedAudience, predictedTotal)
 	-- as soon as a new programme/infomercial was set...
 	-- check if new requisition of ad contracts are required
 
 	local index = hour % 24
 	if self.Task.changedProgrammeSlots[index] == true then
+		local guessed = guessedAudience ~= nil
 		local result = self:CheckSlot(day, hour, guessedAudience)
 		guessedAudience = result["guessedAudience"]
+		-- CheckSlot guessed it: its model prediction is the last one
+		if not guessed then predictedTotal = self.Task.lastPredictedAudienceTotal end
 	end
 
 	-- fill with new / better ad or trailer
-	self:FillSlot(day, hour, guessedAudience)
+	self:FillSlot(day, hour, guessedAudience, predictedTotal)
 end
 
 
@@ -2186,8 +2310,9 @@ end
 
 
 
--- guessedAudience: optional
-function JobAdSchedule:FillSlot(day, hour, guessedAudience)
+-- guessedAudience: optional; predictedTotal: the model prediction behind
+-- a given guessedAudience (for the accuracy statistics)
+function JobAdSchedule:FillSlot(day, hour, guessedAudience, predictedTotal)
 	local fixedDay, fixedHour = FixDayAndHour(day, hour)
 
 	-- replace ads with trailers if ads have to high requirements
@@ -2233,6 +2358,7 @@ function JobAdSchedule:FillSlot(day, hour, guessedAudience)
 	local previousProgrammeBlock = math.max(1, myProgrammePlan.GetProgrammeBlock(fixedDay, fixedHour))
 	if guessedAudience == nil then
 		guessedAudience = self.Task:GuessedAudienceForHour(fixedDay, fixedHour, previousProgramme, previousProgrammeBlock, false)
+		predictedTotal = self.Task.lastPredictedAudienceTotal
 	end
 	local guessedAudienceSum = guessedAudience.GetTotalSum()
 
@@ -2243,8 +2369,8 @@ function JobAdSchedule:FillSlot(day, hour, guessedAudience)
 		self.Task.guessedAudienceHour[fixedHour] = guessedAudience
 		MY.SetAIData("guessedaudience_" .. fixedDay .."_".. fixedHour, guessedAudience)
 		-- for the prediction accuracy statistics (model value without riskyness)
-		if previousProgramme ~= nil then
-			self.Task:StorePrediction(fixedDay, fixedHour, self.Task.lastPredictedAudienceTotal)
+		if previousProgramme ~= nil and predictedTotal ~= nil then
+			self.Task:StorePrediction(fixedDay, fixedHour, predictedTotal)
 		end
 	end
 
@@ -2313,76 +2439,92 @@ function JobAdSchedule:FillSlot(day, hour, guessedAudience)
 	-- if we do not have any programme, allow every audience factor...
 	if TVT.of_getProgrammeLicenceCount() <= 1 then minAudienceFactor = 0 end
 
-	local betterAdContractList = self.Task:GetFilteredAdContractList(guessedAudience, fixedDay, fixedHour, previousProgramme, true)
-	if (table.count(betterAdContractList) > 0) then
-		local oldAdContract
-		local oldMinAudience = 0
-		local oldMinAudienceTargetGroup = -1
-		-- sending an ad on the current slot?
-		if (currentBroadcastMaterial ~= nil and currentBroadcastMaterial.isType(TVT.Constants.BroadcastMaterialType.ADVERTISEMENT) == 1) then
-			oldAdContract = TVT.of_getAdContractByID( currentBroadcastMaterial.GetReferenceID() )
-			if (oldAdContract ~= nil) then
-				oldMinAudience = oldAdContract.GetMinAudience(TVT.ME)
-				oldMinAudienceTargetGroup = oldAdContract.GetLimitedToTargetGroup()
-			end
+	-- assignment mode (AIEvaluate.AssignContracts at the start of the job):
+	-- the slot gets its assigned contract; a slot without one is handled
+	-- as before (best fitting ad or trailer)
+	local assigned = self.assigned and self.assigned[fixedDay * 24 + fixedHour]
+	if assigned then
+		local currentAdID = nil
+		if currentBroadcastMaterial ~= nil and currentBroadcastMaterial.isType(TVT.Constants.BroadcastMaterialType.ADVERTISEMENT) == 1 then
+			currentAdID = currentBroadcastMaterial.GetReferenceID()
 		end
-
-		-- fetch best fitting spot (most emerging one)
-		newAdContract = self.Task:GetBestAdvertisementForBlock(fixedDay, fixedHour, betterAdContractList, forbiddenIDs)
-		local oldAudienceCoverage = 1.0
-		local newAudienceCoverage = 1.0 --a 0-guessedAudience is always covered by 100%
-		if oldAdContract == nil then oldAudienceCoverage = 0 end
-
-		if guessedAudienceSum > 0 then
-			oldAudienceCoverage = oldMinAudience / guessedAudience.GetTotalValue(oldMinAudienceTargetGroup)
-			--if the old ad would not get satisfied, it does not cover anything
-			if oldAudienceCoverage > 1 then oldAudienceCoverage = -1 end
-
-			if newAdContract ~= nil then
-				newAudienceCoverage = newAdContract.GetMinAudience(TVT.ME) / guessedAudience.GetTotalValue(newAdContract.GetLimitedToTargetGroup())
-			end
+		sendTrailer = false
+		if currentAdID ~= assigned.GetID() then
+			chosenBroadcastSource = assigned
+			chosenBroadcastLog = "Set ad (assigned): " .. fixedDay .. "/" .. string.format("%02d", fixedHour) .. ":55  " .. assigned.GetTitle() .. " [" .. assigned.GetID() .."]  MinAud=" .. assigned.GetMinAudience(TVT.ME)
 		end
-		-- if the ad will fail then it does not cover anything
-		if currentAdFails then oldAudienceCoverage = 0 end
-
-		local audienceCoverageIncrease = newAudienceCoverage - oldAudienceCoverage
-
-		-- if new spot only covers <x% of guessed Audience, do not place
-		-- an ad, better place a trailer
-		-- replace "minAudience=0"-spots with trailers!
-		if (newAudienceCoverage > replaceBadAdsWithTrailerRate) then
-			-- only different spots - and when audience requirement is at better or it should be finished today
-			if (newAdContract ~= oldAdContract and (audienceCoverageIncrease > 0 or newAdContract.GetDaysLeft(-1) == 0)) then
-				chosenBroadcastSource = newAdContract
-				if currentAdFails then
-					chosenBroadcastLog = "Set ad (avoid failing ad): " .. fixedDay .. "/" .. string.format("%02d", fixedHour) .. ":55  " .. newAdContract.GetTitle() .. " [" .. newAdContract.GetID() .."]  MinAud=" .. newAdContract.GetMinAudience(TVT.ME) .. " (old=" .. oldMinAudience .. ")  guessedAud="..math.floor(guessedAudience.GetTotalValue(newAdContract.GetLimitedToTargetGroup()))
-				else
-					chosenBroadcastLog = "Set ad (optimized): " .. fixedDay .. "/" .. string.format("%02d", fixedHour) .. ":55  " .. newAdContract.GetTitle() .. " [" .. newAdContract.GetID() .."]  MinAud=" .. newAdContract.GetMinAudience(TVT.ME) .. " (old=" .. oldMinAudience .. ")  guessedAud="..math.floor(guessedAudience.GetTotalValue(newAdContract.GetLimitedToTargetGroup()))
+	else
+		local betterAdContractList = self.Task:GetFilteredAdContractList(guessedAudience, fixedDay, fixedHour, previousProgramme, true)
+		if (table.count(betterAdContractList) > 0) then
+			local oldAdContract
+			local oldMinAudience = 0
+			local oldMinAudienceTargetGroup = -1
+			-- sending an ad on the current slot?
+			if (currentBroadcastMaterial ~= nil and currentBroadcastMaterial.isType(TVT.Constants.BroadcastMaterialType.ADVERTISEMENT) == 1) then
+				oldAdContract = TVT.of_getAdContractByID( currentBroadcastMaterial.GetReferenceID() )
+				if (oldAdContract ~= nil) then
+					oldMinAudience = oldAdContract.GetMinAudience(TVT.ME)
+					oldMinAudienceTargetGroup = oldAdContract.GetLimitedToTargetGroup()
 				end
+			end
+
+			-- fetch best fitting spot (most emerging one)
+			newAdContract = self.Task:GetBestAdvertisementForBlock(fixedDay, fixedHour, betterAdContractList, forbiddenIDs)
+			local oldAudienceCoverage = 1.0
+			local newAudienceCoverage = 1.0 --a 0-guessedAudience is always covered by 100%
+			if oldAdContract == nil then oldAudienceCoverage = 0 end
+
+			if guessedAudienceSum > 0 then
+				oldAudienceCoverage = oldMinAudience / guessedAudience.GetTotalValue(oldMinAudienceTargetGroup)
+				--if the old ad would not get satisfied, it does not cover anything
+				if oldAudienceCoverage > 1 then oldAudienceCoverage = -1 end
+
+				if newAdContract ~= nil then
+					newAudienceCoverage = newAdContract.GetMinAudience(TVT.ME) / guessedAudience.GetTotalValue(newAdContract.GetLimitedToTargetGroup())
+				end
+			end
+			-- if the ad will fail then it does not cover anything
+			if currentAdFails then oldAudienceCoverage = 0 end
+
+			local audienceCoverageIncrease = newAudienceCoverage - oldAudienceCoverage
+
+			-- if new spot only covers <x% of guessed Audience, do not place
+			-- an ad, better place a trailer
+			-- replace "minAudience=0"-spots with trailers!
+			if (newAudienceCoverage > replaceBadAdsWithTrailerRate) then
+				-- only different spots - and when audience requirement is at better or it should be finished today
+				if (newAdContract ~= oldAdContract and (audienceCoverageIncrease > 0 or newAdContract.GetDaysLeft(-1) == 0)) then
+					chosenBroadcastSource = newAdContract
+					if currentAdFails then
+						chosenBroadcastLog = "Set ad (avoid failing ad): " .. fixedDay .. "/" .. string.format("%02d", fixedHour) .. ":55  " .. newAdContract.GetTitle() .. " [" .. newAdContract.GetID() .."]  MinAud=" .. newAdContract.GetMinAudience(TVT.ME) .. " (old=" .. oldMinAudience .. ")  guessedAud="..math.floor(guessedAudience.GetTotalValue(newAdContract.GetLimitedToTargetGroup()))
+					else
+						chosenBroadcastLog = "Set ad (optimized): " .. fixedDay .. "/" .. string.format("%02d", fixedHour) .. ":55  " .. newAdContract.GetTitle() .. " [" .. newAdContract.GetID() .."]  MinAud=" .. newAdContract.GetMinAudience(TVT.ME) .. " (old=" .. oldMinAudience .. ")  guessedAud="..math.floor(guessedAudience.GetTotalValue(newAdContract.GetLimitedToTargetGroup()))
+					end
+					sendTrailer = false
+				end
+			else
+				-- only place a trailer, if previous is an advertisement
+				-- take care of trailer limit here
+				if (oldSpot ~= nil and totalTrailerCount < totalTrailerMax) then
+					sendTrailerReason = "new ad below ReplaceWithTrailerRate"
+					sendTrailer = true
+				end
+			end
+
+
+			-- avoid keeping an failing ad
+			if currentAdFails and chosenBroadcastSource == nil and newAdContract then
+				sendAd = false
 				sendTrailer = false
+				chosenBroadcastSource = newAdContract
+				chosenBroadcastLog = "Set ad (avoid failing ad): " .. fixedDay .. "/" .. string.format("%02d", fixedHour) .. ":55  " .. newAdContract.GetTitle() .. " [" .. newAdContract.GetID() .."]  MinAud=" .. newAdContract.GetMinAudience(TVT.ME) .. " (old=" .. oldMinAudience .. ")  guessedAud="..math.floor(guessedAudience.GetTotalValue(newAdContract.GetLimitedToTargetGroup()))
+			-- nothing chosen but having an old one?
+			elseif (chosenBroadcastSource == nil and oldAdContract ~= nil) then
+				sendAd = false
+				sendTrailer = false
+				chosenBroadcastSource = oldAdContract
+				chosenBroadcastLog = "Set ad (keep old): " .. fixedDay .. "/" .. string.format("%02d", fixedHour) .. ":55  " .. oldAdContract.GetTitle() .. " [" .. oldAdContract.GetID() .."]  MinAud=" .. oldAdContract.GetMinAudience(TVT.ME) .. " (old=" .. oldMinAudience .. ")  guessedAud="..math.floor(guessedAudience.GetTotalValue(oldAdContract.GetLimitedToTargetGroup()))
 			end
-		else
-			-- only place a trailer, if previous is an advertisement
-			-- take care of trailer limit here
-			if (oldSpot ~= nil and totalTrailerCount < totalTrailerMax) then
-				sendTrailerReason = "new ad below ReplaceWithTrailerRate"
-				sendTrailer = true
-			end
-		end
-
-
-		-- avoid keeping an failing ad
-		if currentAdFails and chosenBroadcastSource == nil and newAdContract then
-			sendAd = false
-			sendTrailer = false
-			chosenBroadcastSource = newAdContract
-			chosenBroadcastLog = "Set ad (avoid failing ad): " .. fixedDay .. "/" .. string.format("%02d", fixedHour) .. ":55  " .. newAdContract.GetTitle() .. " [" .. newAdContract.GetID() .."]  MinAud=" .. newAdContract.GetMinAudience(TVT.ME) .. " (old=" .. oldMinAudience .. ")  guessedAud="..math.floor(guessedAudience.GetTotalValue(newAdContract.GetLimitedToTargetGroup()))
-		-- nothing chosen but having an old one?
-		elseif (chosenBroadcastSource == nil and oldAdContract ~= nil) then
-			sendAd = false
-			sendTrailer = false
-			chosenBroadcastSource = oldAdContract
-			chosenBroadcastLog = "Set ad (keep old): " .. fixedDay .. "/" .. string.format("%02d", fixedHour) .. ":55  " .. oldAdContract.GetTitle() .. " [" .. oldAdContract.GetID() .."]  MinAud=" .. oldAdContract.GetMinAudience(TVT.ME) .. " (old=" .. oldMinAudience .. ")  guessedAud="..math.floor(guessedAudience.GetTotalValue(oldAdContract.GetLimitedToTargetGroup()))
 		end
 	end
 
@@ -2654,6 +2796,112 @@ end
 
 
 -- plan/optimize the existing schedule for the given time slot
+-- Value mode: the best infomercial for a slot against the programme that
+-- runs there otherwise (the chosen one, the planned one or, replacing a
+-- planned infomercial, the best licence) in every hour the infomercial
+-- would occupy (AIEvaluate.InfomercialGain; an infomercial reaching into
+-- prime time pays for the prime hours it takes). Returns the source to
+-- set (infomercial or programme licence) and a log line, or nil to keep
+-- the slot. Decisions are kept per slot and alternative for the day.
+function JobProgrammeSchedule:InfomercialChoice(day, hour, current, currentBlock, chosenMaterial, forbiddenIDs)
+	if current ~= nil and currentBlock > 1 then return nil end
+	-- the search for the best infomercial and licence is costly: the
+	-- decision for an unchanged slot is kept for the game hour
+	local now = TVT.GetDay() * 24 + TVT.GetDayHour()
+	if self.Task.infomercialDecisions == nil or self.Task.infomercialDecisionsHour ~= now then
+		self.Task.infomercialDecisions = {}
+		self.Task.infomercialDecisionsHour = now
+	end
+	local decisionKey = string.format("%d_%d_%s_%s", day, hour,
+		(current and tostring(current.GetReferenceID())) or "-",
+		(chosenMaterial and tostring(chosenMaterial.GetReferenceID())) or "-")
+	local decision = self.Task.infomercialDecisions[decisionKey]
+	if decision == nil then
+		-- the best infomercial of a slot is searched once per game hour too
+		local slotKey = day * 24 + hour
+		if self.Task.bestInfomercials == nil or self.Task.bestInfomercialsHour ~= now then
+			self.Task.bestInfomercials = {}
+			self.Task.bestInfomercialsHour = now
+		end
+		if self.Task.bestInfomercials[slotKey] == nil then
+			self.Task.bestInfomercials[slotKey] = self.Task:GetBestInfomercialForBlock(day, hour, forbiddenIDs) or false
+		end
+		decision = { self:EvaluateInfomercialChoice(day, hour, current, chosenMaterial, forbiddenIDs, self.Task.bestInfomercials[slotKey] or nil) }
+		self.Task.infomercialDecisions[decisionKey] = decision
+	end
+	return decision[1], decision[2]
+end
+
+
+function JobProgrammeSchedule:EvaluateInfomercialChoice(day, hour, current, chosenMaterial, forbiddenIDs, contract)
+	if contract == nil then return nil end
+	local currentIsInfomercial = current ~= nil and current.isType(TVT.Constants.BroadcastMaterialType.ADVERTISEMENT) == 1
+	local alternative = chosenMaterial
+	local alternativeSource = nil
+	if alternative == nil and current ~= nil and not currentIsInfomercial then alternative = current end
+	if alternative == nil and currentIsInfomercial then
+		local best = self.Task:GetBestProgrammeLicenceForBlock(day, hour, nil, forbiddenIDs)
+		if best ~= nil then
+			alternativeSource = best.licence
+			alternative = TVT.CreateBroadcastMaterialFromSource(alternativeSource)
+		end
+	end
+	if currentIsInfomercial and current.GetReferenceID() == contract.GetID() and alternative == nil then return nil end
+
+	local key = string.format("%d_%d_%d_%s", day, hour, contract.GetID(), (alternative and tostring(alternative.GetReferenceID())) or "-")
+	if self.Task.infomercialChoices == nil or self.Task.infomercialChoicesDay ~= TVT.GetDay() then
+		self.Task.infomercialChoices = {}
+		self.Task.infomercialChoicesDay = TVT.GetDay()
+	end
+	local choice = self.Task.infomercialChoices[key]
+	if choice == nil then
+		local player = getPlayer()
+		local env = self.Task:GetEvaluationEnv()
+		local material = TVT.CreateBroadcastMaterialFromSource(contract)
+		local blocks = math.max(1, material.GetBlocks(2))
+		local altBlocks = (alternative and alternative.GetBlocks(2)) or 0
+		local plan = MY.GetProgrammePlan()
+		local slots = {}
+		for b = 0, blocks - 1 do
+			local d, h = FixDayAndHour(day, hour + b)
+			local audience = self.Task:PredictAudience(material, nil, d, h, b + 1).GetTotalSum()
+			local altMaterial, altBlock = nil, 1
+			if b < altBlocks then
+				altMaterial, altBlock = alternative, b + 1
+			elseif b > 0 then
+				altMaterial = plan.GetProgramme(d, h)
+				altBlock = math.max(1, plan.GetProgrammeBlock(d, h))
+				if altMaterial ~= nil and altMaterial.isType(TVT.Constants.BroadcastMaterialType.ADVERTISEMENT) == 1 then altMaterial = nil end
+			end
+			local altValue = 0
+			if altMaterial ~= nil then
+				altValue = self.Task:PredictAudience(altMaterial, nil, d, h, altBlock).GetTotalSum() * (env.moneyPerViewer or 0)
+			end
+			table.insert(slots, { hour = h, audience = audience, alternative = altValue })
+		end
+		local alternatives = 0
+		for _, s in ipairs(slots) do alternatives = alternatives + s.alternative end
+		choice = {
+			gain = AIEvaluate.InfomercialGain(env, slots, contract.GetPerViewerRevenue(), player.Personality),
+			margin = AIEvaluate.INFOMERCIAL_SWITCH_MARGIN * alternatives
+		}
+		self.Task.infomercialChoices[key] = choice
+	end
+	local gain = choice.gain
+
+	-- a margin both ways: estimates of different alternatives must not
+	-- swap infomercial and programme back and forth
+	if gain > choice.margin then
+		if currentIsInfomercial and current.GetReferenceID() == contract.GetID() then return nil end
+		return contract, "Set infomercial (value) \"" .. contract.GetTitle() .. "\" [" .. contract.GetID() .. "] " .. day .. "/" .. string.format("%02d", hour) .. "  gain " .. math.floor(gain)
+	end
+	if currentIsInfomercial and alternativeSource ~= nil and gain < -choice.margin then
+		return alternativeSource, "Set programme instead of infomercial \"" .. alternativeSource.GetTitle() .. "\" " .. day .. "/" .. string.format("%02d", hour) .. "  gain " .. math.floor(gain)
+	end
+	return nil
+end
+
+
 function JobProgrammeSchedule:FillSlot(day, hour)
 	-- a) replace infomercials with programme during primetime
 	-- b) replace infomercials with ones providing higher income
@@ -2669,6 +2917,11 @@ function JobProgrammeSchedule:FillSlot(day, hour)
 	--TODO allow infomercials again if programme selection has been improved
 	local infomercialAllowed = false --getPlayer().gameDay <= 1
 	local programmeAllowed = true
+	-- value mode: infomercials are weighed against the programme (with its
+	-- ads) in every hour they occupy (InfomercialChoice), no random
+	-- acceptance; a planned infomercial stays until a programme beats it
+	local infomercialByValue = self.Task:UsesInfomercialValue()
+	if infomercialByValue then infomercialAllowed = true end
 
 	local myProgrammePlan = MY.GetProgrammePlan()
 	local currentBroadcastMaterial = myProgrammePlan.GetProgramme(fixedDay, fixedHour)
@@ -2797,12 +3050,22 @@ function JobProgrammeSchedule:FillSlot(day, hour)
 
 
 
+	if infomercialByValue then
+		local source, log = self:InfomercialChoice(fixedDay, fixedHour, currentBroadcastMaterial, currentBroadcastBlock, chosenBroadcastMaterial, forbiddenIDs)
+		if source ~= nil then
+			chosenBroadcastSource = source
+			chosenBroadcastMaterial = TVT.CreateBroadcastMaterialFromSource(source)
+			chosenBroadcastLog = log
+			self:LogInfo(log)
+		end
+	end
+
 	-- even think about sending an infomercial?
-	local canSendInfomercial = infomercialAllowed
+	local canSendInfomercial = infomercialAllowed and not infomercialByValue
 	local infomercialAcceptance = 0
 	-- send an infomercial if we have no other chance (even if forbidden)
 	-- (no programme or just 1-2 to repeat over and over)
-	if licenceCount <= 2 then canSendInfomercial = true end
+	if licenceCount <= 2 and not infomercialByValue then canSendInfomercial = true end
 	-- with enough licences we want to avoid sending infomercials
 	if canSendInfomercial then
 		-- start with 100%

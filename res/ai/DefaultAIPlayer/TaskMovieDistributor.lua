@@ -296,8 +296,10 @@ end
 -- WrapLicence, kept for the day: wrapping costs some twenty engine calls
 -- and rating a licence five audience predictions, but neither changes
 -- while the licence stays as it is. The luaLicence keeps what was worked
--- out for it (slotValues: AIEvaluate.SlotValue, allowedAt: CanBroadcastAt)
--- and is wrapped anew on the next day (topicality refresh, values are
+-- out for it (slotValues: AIEvaluate.SlotValue, allowedAt: CanBroadcastAt;
+-- slot values of another env.valueVersion - money per viewer, phase,
+-- opponent estimate changed - are dropped by SlotValue, live licences
+-- keep no allowedAt as their live time moves) and is wrapped anew on the next day (topicality refresh, values are
 -- rated for "tomorrow") or when its topicality (a broadcast), its
 -- maximum topicality or its price (reach, dealer) changed. So buying env, ratings and the sell
 -- check can be worked out again after a purchase without new predictions.
@@ -325,7 +327,9 @@ function TaskMovieDistributor.GetWrappedLicence(licence, market)
 		luaLicence.wrappedMaxTopicality = maxTopicality
 		luaLicence.wrappedPrice = price
 		luaLicence.slotValues = {}
-		luaLicence.allowedAt = {}
+		-- live licences: whether they may start depends on the live time
+		-- (as TaskSchedule's startableAt), so it is checked each time
+		if licence.IsLive() == 0 then luaLicence.allowedAt = {} end
 	end
 	wrapped[id] = luaLicence
 	return luaLicence
@@ -1157,6 +1161,8 @@ end
 -- whether licences are bought at all right now
 function JobBuyMovies:IsBuying()
 	local player = getPlayer()
+	-- crisis: only emergency fillers (near-empty archive)
+	if AIEvaluate.InCrisis(player) and (self.Task.blocksCount or 0) >= AIEvaluate.EMERGENCY_BLOCKS then return false end
 	return not (self.Task.CurrentBudget < 0 or (player.maxTopicalityBlocksCount > 2 and player.hour > 18))
 end
 
@@ -1304,6 +1310,8 @@ end
 -- whether bids are placed at all right now (money and a base licence
 -- collection)
 function JobBidAuctions:IsBidding()
+	-- crisis: no auctions
+	if AIEvaluate.InCrisis(getPlayer()) then return false end
 	return not (self.Task.CurrentBudget < 0 or self.Task.blocksCount < 24)
 end
 

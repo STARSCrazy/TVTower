@@ -51,6 +51,11 @@
 --                                       see TaskMovieDistributor:SetSlotAlternatives
 --   licence.slotValues (optional)       table: the values per slot class of
 --                                       the licence are kept in it, see SlotValue
+--   valueVersion (optional)             changes whenever programme values may
+--                                       change without the licence changing
+--                                       (money per viewer, phase, opponent
+--                                       memory); kept slot values of another
+--                                       version are dropped
 --
 -- AIEvaluate itself keeps env.relativeWeights (see ProgrammeValue).
 
@@ -362,10 +367,10 @@ AIEvaluate.RESERVE_SHARE_PER_EXPANSION = 0.02
 -- below this many programme blocks in stock the reserve shrinks in
 -- proportion (to zero for an empty archive): an outage costs more than
 -- the reserve protects; each purchase raises the count and so the reserve.
--- What stays even then is the part of the fixed-cost reserve due by the
--- hour (FixedCostsDayShare): nothing in the morning, all of it at night,
--- so an emergency purchase late in the day does not overdraw the account
--- when the fixed costs are paid at midnight.
+-- What stays in any case is the part of the day's fixed costs due by the
+-- hour (FixedCostsDayShare): nothing in the morning, all of them at night,
+-- so a purchase late in the day does not overdraw the account when the
+-- fixed costs are paid at midnight (they are paid in full then).
 AIEvaluate.EMERGENCY_BLOCKS = 36
 -- a licence is bought only if its worth is at least this share of its
 -- price: money has other uses (stations, prime-time films later)
@@ -378,6 +383,9 @@ AIEvaluate.BID_SHARE_PER_RISK = 0.02
 -- how strongly genre/target group preferences of the personality scale
 -- the gain (0 = not at all, 1 = fully)
 AIEvaluate.PERSONALITY_WEIGHT_SHARE = 0.5
+-- relative change of the money per viewer that outdates kept programme
+-- values (TaskSchedule:UpdateEvaluationEnv raises env.valueVersion)
+AIEvaluate.VALUE_VERSION_MONEY_CHANGE = 0.05
 
 
 -- topicality refresh per day (TProgrammeData.RefreshTopicality without
@@ -489,10 +497,16 @@ end
 -- if it may not run then (env.canBroadcastAt). The audience prediction
 -- behind it is the costly part of rating a licence, so the result is kept
 -- in licence.slotValues if the licence has that table: whoever creates
--- the licence object decides how long its values hold (see
--- TaskMovieDistributor.GetWrappedLicence).
+-- the licence object decides how long its values hold for changes of the
+-- licence itself (see TaskMovieDistributor.GetWrappedLicence); values of
+-- an older env.valueVersion (money per viewer, phase or opponent memory
+-- changed since) are dropped here.
 function AIEvaluate.SlotValue(env, licence, day, hour, personality, skill)
 	local known = licence.slotValues
+	if known ~= nil and known.version ~= env.valueVersion then
+		for k, _ in pairs(known) do known[k] = nil end
+		known.version = env.valueVersion
+	end
 	local key = day * 24 + hour
 	if known ~= nil and known[key] ~= nil then return known[key] or nil end
 	local value = false
@@ -653,18 +667,18 @@ end
 
 
 -- money to keep after buying a licence: fixed costs (stations, credit
--- interest, ...) of the next RESERVE_DAYS plus an expansion share
+-- interest, ...) of the next RESERVE_DAYS plus an expansion share, at
+-- least the fixed costs due by the hour (paid in full at midnight)
 -- blocksCount (optional): programme blocks in stock, see EMERGENCY_BLOCKS
--- hour (optional): hour of the day, for what an emergency purchase keeps
+-- hour (optional): hour of the day, for the part of the fixed costs due
 function AIEvaluate.BuyReserve(money, fixedCostsPerDay, personality, blocksCount, hour)
 	local drive = (personality and personality.expansionDrive) or 5
-	local fixedCostsReserve = AIEvaluate.RESERVE_DAYS * math.max(0, fixedCostsPerDay or 0)
-	local reserve = fixedCostsReserve + AIEvaluate.RESERVE_SHARE_PER_EXPANSION * drive * math.max(0, money or 0)
+	local fixedCosts = math.max(0, fixedCostsPerDay or 0)
+	local reserve = AIEvaluate.RESERVE_DAYS * fixedCosts + AIEvaluate.RESERVE_SHARE_PER_EXPANSION * drive * math.max(0, money or 0)
 	if blocksCount ~= nil and blocksCount < AIEvaluate.EMERGENCY_BLOCKS then
 		reserve = reserve * math.max(0, blocksCount) / AIEvaluate.EMERGENCY_BLOCKS
-		reserve = math.max(reserve, fixedCostsReserve * AIEvaluate.FixedCostsDayShare(hour))
 	end
-	return reserve
+	return math.max(reserve, fixedCosts * AIEvaluate.FixedCostsDayShare(hour))
 end
 
 
@@ -806,6 +820,364 @@ function AIEvaluate.AdsFitProgramme(contracts, genre, flags, expectedAudience, m
 		if expectedAudience(contract) < contract.GetMinAudience(me) then return false end
 	end
 	return true
+end
+
+
+
+-- ===== AD CONTRACT VALUE AND ASSIGNMENT =====
+--
+-- A contract pays its profit when all its spots ran in time and costs
+-- its penalty when it fails. Its value per spot is the profit times the
+-- chance to make it minus the failure chance times the penalty. The chance
+-- comes from the audience the AI expects in the contract's target group
+-- in the slots it could use (own past or predicted audience).
+-- "slots": list of {audienceFor(targetGroup) -> audience (target group 0
+-- = all), genre, flags (of the programme before the ad; both nil =
+-- unknown), count (optional, how often the slot occurs per day)}.
+-- env: me, audienceError (optional, relative error of the audience
+-- estimates), openSpots (optional, unsent spots of the own contracts that
+-- need the same slots)
+
+-- relative error of an audience estimate when the env gives none
+AIEvaluate.AD_AUDIENCE_ERROR = 0.25
+-- slot uses a contract should have per spot: with fewer it may fail
+-- (other contracts need slots too, audiences vary); at one use per spot
+-- the failure chance is 1/2, at none it is 1
+AIEvaluate.CONTRACT_SLOT_MARGIN = 2
+-- weight of the penalty per risk point below 5 (risk 8: 0.82, risk 3: 1.12)
+AIEvaluate.RISK_PENALTY_WEIGHT = 0.06
+-- highest failure chance of a "good" contract signed without need
+-- (risk 5), per risk point +GOOD_CONTRACT_RISK_FAIL
+AIEvaluate.GOOD_CONTRACT_FAIL = 0.15
+AIEvaluate.GOOD_CONTRACT_RISK_FAIL = 0.03
+-- percent chance per risk point to take a hard contract with a surplus
+-- spot anyway (risk 5: 35 %, the old AI took 40 % below difficulty hard)
+AIEvaluate.RISK_SIGN_CHANCE = 7
+
+
+-- highest failure chance of a contract signed without need ("good"
+-- contracts); in a crisis CrisisMaxFail
+function AIEvaluate.GoodContractFailLimit(personality, crisis)
+	if crisis then return AIEvaluate.CrisisMaxFail(personality) end
+	local risk = (personality and personality.risk) or 5
+	return math.max(0, AIEvaluate.GOOD_CONTRACT_FAIL + AIEvaluate.GOOD_CONTRACT_RISK_FAIL * (risk - 5))
+end
+
+
+-- highest failure chance of a contract with more spots than a
+-- requisition needs: the more surplus spots, the safer it has to be
+function AIEvaluate.SurplusFailLimit(personality, surplusSpots)
+	return AIEvaluate.GoodContractFailLimit(personality, false) * 2 / (1 + math.max(1, surplusSpots or 1))
+end
+
+
+-- percent chance to sign a hard contract with a surplus spot
+function AIEvaluate.RiskSignChance(personality)
+	local risk = (personality and personality.risk) or 5
+	return AIEvaluate.RISK_SIGN_CHANCE * risk
+end
+
+
+-- chance that a slot with that expected audience satisfies a minimum
+-- audience: 0 below (1 - error), 1 above (1 + error), linear between
+function AIEvaluate.AdSuccessChance(audience, minAudience, relError)
+	if minAudience <= 0 then return 1 end
+	local err = math.max(0.01, relError or AIEvaluate.AD_AUDIENCE_ERROR)
+	local ratio = (audience or 0) / minAudience
+	return math.max(0, math.min(1, (ratio - (1 - err)) / (2 * err)))
+end
+
+
+-- whether a contract is limited to genres or programme flags
+-- (genre limit -1 = not limited, see AdAcceptsProgramme)
+function AIEvaluate.HasProgrammeLimits(contract)
+	return contract.GetLimitedToProgrammeGenre() >= 0 or contract.GetLimitedToProgrammeFlag() > 0 or contract.GetForbiddenProgrammeFlag() > 0
+end
+
+
+-- whether the programme before an ad slot allows the contract; with an
+-- unknown programme only contracts without genre/flag limits fit
+function AIEvaluate.ContractFitsSlot(contract, slot)
+	if slot.genre == nil and slot.flags == nil then
+		return not AIEvaluate.HasProgrammeLimits(contract)
+	end
+	return AIEvaluate.AdAcceptsProgramme(contract, slot.genre, slot.flags)
+end
+
+
+-- chance (0..1) that the contract fails: the expected successful slot
+-- uses within its days (minus what the own open spots need) against
+-- CONTRACT_SLOT_MARGIN uses per spot
+function AIEvaluate.ContractFailChance(env, contract, slots)
+	local spots = math.max(1, contract.GetSpotCount())
+	local targetGroup = contract.GetLimitedToTargetGroup()
+	local minAudience = contract.GetMinAudience(env.me)
+	local days = math.max(1, contract.GetDaysToFinish())
+	local chances, count = 0, 0
+	for _, slot in ipairs(slots or {}) do
+		local n = slot.count or 1
+		count = count + n
+		if AIEvaluate.ContractFitsSlot(contract, slot) then
+			chances = chances + n * AIEvaluate.AdSuccessChance(slot.audienceFor(targetGroup), minAudience, env.audienceError)
+		end
+	end
+	if count == 0 then return 1 end
+	local free = 1
+	if env.openSpots ~= nil then free = math.max(0, 1 - env.openSpots / (count * days)) end
+	local usesPerSpot = chances * days * free / spots
+	local margin = AIEvaluate.CONTRACT_SLOT_MARGIN
+	return math.max(0, math.min(1, (margin - usesPerSpot) / margin))
+end
+
+
+-- value per spot of signing the contract: profit per spot x chance to
+-- make it - failure chance x penalty per spot. A risky personality weighs
+-- the penalty less, a cautious one more; target group contracts get the
+-- personality's target group weight on the profit (a weight, no ban).
+-- Returns the value and the failure chance.
+function AIEvaluate.ContractValue(env, contract, slots, personality, skill)
+	local spots = math.max(1, contract.GetSpotCount())
+	local profit = contract.GetProfit(env.me) / spots
+	local penalty = contract.GetPenalty(env.me) / spots
+	local fail = AIEvaluate.ContractFailChance(env, contract, slots)
+	local risk = (personality and personality.risk) or 5
+	local penaltyWeight = math.max(0.5, 1 + AIEvaluate.RISK_PENALTY_WEIGHT * (5 - risk))
+	-- in a crisis a penalty hurts twice: safe contracts first
+	if env.crisis then penaltyWeight = 2 * penaltyWeight end
+	local weight = 1
+	local targetGroup = contract.GetLimitedToTargetGroup()
+	if targetGroup > 0 and personality ~= nil and personality.targetGroupWeights ~= nil then
+		weight = 1 + AIEvaluate.PERSONALITY_WEIGHT_SHARE * ((personality.targetGroupWeights[targetGroup] or 1) - 1)
+	end
+	return profit * weight * (1 - fail) - fail * penalty * penaltyWeight, fail
+end
+
+
+-- Assigns the open spots of the own contracts to the ad slots of the
+-- planning window. contracts: list of {spots (to place in the window),
+-- profitPerSpot, minAudience, targetGroup, mustSend (has to run now,
+-- e.g. its last day), acuteness, fits(slotIndex) (optional: genre/flag
+-- limits, deadline)}; slots: list of {audienceFor(targetGroup)} (the
+-- audience counted on, safety margin included).
+-- skill.useAdAssignment: greedy by value density - must-send contracts
+-- first, then the pairs with the highest profit per viewer of the slot
+-- (a contract takes the smallest slot it fits, big slots stay for big
+-- contracts). Without it today's order: each slot in turn gets the most
+-- acute fitting contract (minimum audience x acuteness).
+-- Returns slotIndex -> contract (slots without a contract stay nil).
+function AIEvaluate.AssignContracts(env, contracts, slots, skill)
+	local assignment = {}
+	local left = {}
+	for k, contract in ipairs(contracts) do left[k] = contract.spots or 0 end
+	local function feasible(contract, i)
+		if contract.fits ~= nil and not contract.fits(i) then return false end
+		return slots[i].audienceFor(contract.targetGroup) >= contract.minAudience
+	end
+
+	if skill == nil or not skill.useAdAssignment then
+		for i = 1, #slots do
+			local best, bestWeight = nil, nil
+			for k, contract in ipairs(contracts) do
+				if left[k] > 0 and feasible(contract, i) then
+					local weight = math.floor(contract.minAudience / 1000 + 0.5) * (contract.acuteness or 0)
+					if bestWeight == nil or weight > bestWeight then best, bestWeight = k, weight end
+				end
+			end
+			if best ~= nil then
+				assignment[i] = contracts[best]
+				left[best] = left[best] - 1
+			end
+		end
+		return assignment
+	end
+
+	local candidates = {}
+	for k, contract in ipairs(contracts) do
+		if left[k] > 0 then
+			for i, slot in ipairs(slots) do
+				if feasible(contract, i) then
+					table.insert(candidates, {
+						k = k, i = i,
+						must = (contract.mustSend and 1) or 0,
+						density = contract.profitPerSpot / math.max(1, slot.audienceFor(0)),
+						slack = slot.audienceFor(contract.targetGroup) - contract.minAudience
+					})
+				end
+			end
+		end
+	end
+	table.sort(candidates, function(a, b)
+		if a.must ~= b.must then return a.must > b.must end
+		if a.density ~= b.density then return a.density > b.density end
+		if a.slack ~= b.slack then return a.slack < b.slack end
+		if a.i ~= b.i then return a.i < b.i end
+		return a.k < b.k
+	end)
+	for _, candidate in ipairs(candidates) do
+		if assignment[candidate.i] == nil and left[candidate.k] > 0 then
+			assignment[candidate.i] = contracts[candidate.k]
+			left[candidate.k] = left[candidate.k] - 1
+		end
+	end
+	return assignment
+end
+
+
+-- image cost of an infomercial relative to the image term of a programme
+-- (the engine lowers the image with each infomercial, like paid programmes)
+AIEvaluate.INFOMERCIAL_IMAGE_COST = 1
+-- share of the alternative's value an infomercial has to gain (or lose)
+-- before the slot is switched to it (or back)
+AIEvaluate.INFOMERCIAL_SWITCH_MARGIN = 0.15
+
+
+-- what an infomercial brings over a programme: for every hour (block) it
+-- occupies its value minus the value of the best alternative there
+-- (programme + ad; in prime time or the classic window that is a lot).
+-- slots: list of {hour, audience (expected for the infomercial),
+-- alternative (value of the alternative in that hour)}; > 0: worth it
+function AIEvaluate.InfomercialGain(env, slots, revenuePerViewer, personality)
+	local gain = 0
+	for _, slot in ipairs(slots) do
+		gain = gain + AIEvaluate.InfomercialValue(env, slot.audience, revenuePerViewer, slot.hour, personality) - (slot.alternative or 0)
+	end
+	return gain
+end
+
+-- value of an infomercial in a slot (money per broadcast hour, comparable
+-- with ProgrammeValue): audience x revenue per viewer, minus the image
+-- cost (weighted by profitImage and phase: Growth accepts more, Image
+-- less) and Betty's dislike of infomercials
+function AIEvaluate.InfomercialValue(env, audience, revenuePerViewer, hour, personality)
+	local money = (audience or 0) * (revenuePerViewer or 0)
+	local imageWeight, bettyRatio = relativeWeights(env, personality)
+	local betty = AIEvaluate.BettyFactor(AIEvaluate.BettyPoints({ paid = true }), hour, personality, env.phase, bettyRatio)
+	return money * (1 - imageWeight * AIEvaluate.INFOMERCIAL_IMAGE_COST + betty)
+end
+
+
+
+-- ===== CREDIT AND STATIONS =====
+
+-- credit interest per day (on the highest credit of the day before,
+-- config/gamesettings default interestRateCredit)
+AIEvaluate.CREDIT_INTEREST = 0.05
+-- days a credit taken for a purchase is assumed to be kept
+AIEvaluate.CREDIT_FINANCING_DAYS = 5
+-- money kept besides the fixed costs and planned purchases before
+-- repaying credit (licences, news, room for small purchases)
+AIEvaluate.CREDIT_OPERATING_RESERVE = 400000
+-- share of yesterday's spending kept as operating reserve
+AIEvaluate.CREDIT_EXPENSE_SHARE = 0.5
+-- credit is taken in steps of this
+AIEvaluate.CREDIT_STEP = 10000
+-- days a station purchase is rated for by phase: early stations pay
+-- longer (and before opponents share the area)
+AIEvaluate.STATION_DAYS = { early = 28, mid = 21, late = 14 }
+
+
+-- credit to take now (0 = none): only to pay planned purchases with a
+-- positive return (plannedSpend) and the fixed costs due (fixedCosts24h)
+-- when the money does not cover them. env: money, creditAvailable,
+-- reserve (optional, extra money to keep)
+function AIEvaluate.CreditNeed(env, plannedSpend, fixedCosts24h)
+	local need = math.max(0, plannedSpend or 0) + math.max(0, fixedCosts24h or 0) + (env.reserve or 0) - (env.money or 0)
+	if need <= 0 then return 0 end
+	need = math.ceil(need / AIEvaluate.CREDIT_STEP) * AIEvaluate.CREDIT_STEP
+	return math.max(0, math.min(need, env.creditAvailable or 0))
+end
+
+
+-- credit to repay now: what the money holds beyond the fixed costs of a
+-- day, the planned purchases and CREDIT_OPERATING_RESERVE (credit costs
+-- interest every day, so it is repaid as soon as it is not needed). The
+-- operating reserve is at least half of yesterday's spending (licences,
+-- news, ...), so repaying does not stop the purchases of the day.
+-- env: money, credit, dailyExpense (optional, yesterday's spending)
+function AIEvaluate.CreditRepay(env, fixedCosts24h, plannedSpend)
+	local reserve = math.max(AIEvaluate.CREDIT_OPERATING_RESERVE, AIEvaluate.CREDIT_EXPENSE_SHARE * (env.dailyExpense or 0))
+	local keep = math.max(0, fixedCosts24h or 0) + math.max(0, plannedSpend or 0) + reserve
+	local repay = math.floor(math.max(0, (env.money or 0) - keep) / AIEvaluate.CREDIT_STEP) * AIEvaluate.CREDIT_STEP
+	return math.max(0, math.min(repay, env.credit or 0))
+end
+
+
+-- weight of reach against money in the personality's phase (Expander
+-- higher)
+function AIEvaluate.ReachWeight(personality, phase)
+	if AIProfile == nil then return 1 end
+	return AIProfile.PhaseWeight(personality, phase, "reach") / math.max(0.1, AIProfile.PhaseWeight(personality, phase, "money"))
+end
+
+
+-- days a station purchase is rated for in the phase
+function AIEvaluate.StationDays(phase)
+	return AIEvaluate.STATION_DAYS[phase] or AIEvaluate.STATION_DAYS.mid
+end
+
+
+-- what a station brings over the days: its additional receivers x the
+-- ad income per receiver and day (own income, so it follows how well
+-- programme and ads use the reach) x the reach weight, minus its running
+-- costs and its price (and the interest if it is paid by credit).
+-- station: {price, exclusiveReceivers, runningCosts (per day),
+-- financingCost (optional)}; env: revenuePerReceiver, reachWeight
+-- (optional). < 0: the station does not pay.
+-- For selling: price = what selling brings now (keeping forgoes it).
+function AIEvaluate.StationROI(env, station, days)
+	local revenue = (station.exclusiveReceivers or 0) * (env.revenuePerReceiver or 0) * (env.reachWeight or 1)
+	return (revenue - (station.runningCosts or 0)) * days - (station.price or 0) - (station.financingCost or 0)
+end
+
+
+-- interest for paying the price (partly) by credit
+function AIEvaluate.FinancingCost(creditPart)
+	return math.max(0, creditPart or 0) * AIEvaluate.CREDIT_INTEREST * AIEvaluate.CREDIT_FINANCING_DAYS
+end
+
+
+
+-- ===== NEWS =====
+
+-- share of the news audience's money a news item of quality x topicality
+-- 1 is worth (it leads the audience into the next programme and adds
+-- image); a guess for ranking news against their price
+AIEvaluate.NEWS_VALUE_SHARE = 0.15
+-- added to a news price when ranking value per price (paid news cost 0)
+AIEvaluate.NEWS_PRICE_FLOOR = 5000
+
+
+-- value of a news item in the news show at that hour: expected news
+-- audience (env.newsAudience(hour)) x money per viewer x quality x
+-- topicality, weighted by the personality's interest in news; x3 for
+-- culture news while the culture award runs (env.cultureAward)
+function AIEvaluate.NewsValue(env, news, hour, personality)
+	local audience = (env.newsAudience and env.newsAudience(hour)) or 0
+	local interest = 0.6 + 0.08 * ((personality and personality.news) or 5)
+	local value = audience * (env.moneyPerViewer or 0) * AIEvaluate.NEWS_VALUE_SHARE * news.GetQuality() * news.GetTopicality() * interest
+	if env.cultureAward and env.cultureGenre ~= nil and news.GetGenre() == env.cultureGenre then value = value * 3 end
+	return value
+end
+
+
+-- price still to pay for a news item (0 if already paid)
+function AIEvaluate.NewsPrice(env, news)
+	if news.IsPaid() == 1 then return 0 end
+	return math.max(0, news.GetPrice(env.me))
+end
+
+
+-- the news sorted by value per price (best first; a copy)
+function AIEvaluate.RankNews(env, newsList, hour, personality)
+	local scores = {}
+	local ranked = {}
+	for i, news in ipairs(newsList) do
+		local price = AIEvaluate.NewsPrice(env, news)
+		scores[news] = AIEvaluate.NewsValue(env, news, hour, personality) / (price + AIEvaluate.NEWS_PRICE_FLOOR)
+		ranked[i] = news
+	end
+	table.sort(ranked, function(a, b) return scores[a] > scores[b] end)
+	return ranked
 end
 
 
@@ -978,4 +1350,103 @@ function AIEvaluate.HeuristicAttraction(broadcastMaterialSource, hour, forPlayer
 		end
 	end
 	return result
+end
+
+
+
+-- ===== CRISIS =====
+--
+-- When the AI cannot pay its way - in debt beyond what its personality
+-- accepts, or with money and remaining credit line together below the
+-- fixed costs of a day - it plays safe until it recovered: no stations,
+-- auctions or licences beyond emergency fillers, licences and stations
+-- that do not pay are sold, ad contracts are chosen by safety, money
+-- repays credit first, unused news abonnements are cancelled. Only own
+-- finance data is used. A risky personality enters later (it accepts
+-- deeper debt and a thinner cushion) and leaves sooner.
+
+-- money + credit still available below this many daily fixed costs
+-- enters the crisis (risk 5), recovered above CRISIS_EXIT_DAYS (and money
+-- not negative); each risk point above 5 lowers both by CRISIS_RISK_DAYS
+AIEvaluate.CRISIS_ENTER_DAYS = 1.0
+AIEvaluate.CRISIS_EXIT_DAYS = 2.0
+AIEvaluate.CRISIS_RISK_DAYS = 0.2
+-- debt (negative account, 10 % interest a day) accepted without a crisis:
+-- this many daily fixed costs per risk point above 3 (risk 3: none,
+-- risk 5: half a day, risk 8: 1.25 days)
+AIEvaluate.CRISIS_DEBT_DAYS_PER_RISK = 0.25
+-- hours the money has to stay recovered before the crisis ends (risk 5);
+-- each risk point changes it by CRISIS_RISK_HOURS
+AIEvaluate.CRISIS_EXIT_HOURS = 8
+AIEvaluate.CRISIS_RISK_HOURS = 2
+-- the lowest fixed costs the levels are based on (start of the game)
+AIEvaluate.CRISIS_MIN_FIXED_COSTS = 50000
+-- in a crisis cash now counts this share of a licence's sell price more
+-- than keeping it (TaskArchive sells licences that pay little)
+AIEvaluate.CRISIS_CASH_PREMIUM = 0.3
+-- highest failure chance of an ad contract signed in a crisis at risk 3
+-- (only safe ones); each risk point above adds CRISIS_RISK_FAIL (risk 8:
+-- medium-risk contracts are still taken)
+AIEvaluate.CRISIS_MAX_FAIL = 0.05
+AIEvaluate.CRISIS_RISK_FAIL = 0.04
+
+
+-- highest failure chance of an ad contract signed in a crisis
+function AIEvaluate.CrisisMaxFail(personality)
+	local risk = (personality and personality.risk) or 5
+	return math.max(0, AIEvaluate.CRISIS_MAX_FAIL + AIEvaluate.CRISIS_RISK_FAIL * (risk - 3))
+end
+
+
+-- levels for the personality (fixedCosts: daily fixed costs): enter and
+-- exit level of money + available credit, hours to stay recovered, the
+-- debt accepted without a crisis
+function AIEvaluate.CrisisLevels(fixedCosts, personality)
+	local risk = (personality and personality.risk) or 5
+	local base = math.max(AIEvaluate.CRISIS_MIN_FIXED_COSTS, fixedCosts or 0)
+	local shift = AIEvaluate.CRISIS_RISK_DAYS * (risk - 5)
+	local enter = base * math.max(0, AIEvaluate.CRISIS_ENTER_DAYS - shift)
+	local exit = base * math.max(0.5, AIEvaluate.CRISIS_EXIT_DAYS - shift)
+	local hours = math.max(1, AIEvaluate.CRISIS_EXIT_HOURS - AIEvaluate.CRISIS_RISK_HOURS * (risk - 5))
+	local debt = base * math.max(0, AIEvaluate.CRISIS_DEBT_DAYS_PER_RISK * (risk - 3))
+	return enter, exit, hours, debt
+end
+
+
+-- the crisis state after an hour. state (kept with the player, plain
+-- data): {active, okHours, entries, hours (in crisis, counted by the
+-- caller)}; finance: {money, creditAvailable, fixedCosts (daily)}.
+-- Returns the new state and "enter", "exit" or nil.
+function AIEvaluate.UpdateCrisis(state, finance, personality)
+	state = state or {}
+	local new = { active = state.active == true, okHours = state.okHours or 0, entries = state.entries or 0, hours = state.hours or 0 }
+	local enter, exit, hours, debt = AIEvaluate.CrisisLevels(finance.fixedCosts, personality)
+	local money = finance.money or 0
+	local liquidity = money + math.max(0, finance.creditAvailable or 0)
+	if not new.active then
+		if liquidity < enter or money < -debt then
+			new.active = true
+			new.okHours = 0
+			new.entries = new.entries + 1
+			return new, "enter"
+		end
+		return new, nil
+	end
+	if money >= 0 and liquidity >= exit then
+		new.okHours = new.okHours + 1
+		if new.okHours >= hours then
+			new.active = false
+			new.okHours = 0
+			return new, "exit"
+		end
+	else
+		new.okHours = 0
+	end
+	return new, nil
+end
+
+
+-- whether the player is in a crisis right now (nil state: no)
+function AIEvaluate.InCrisis(player)
+	return player ~= nil and player.crisis ~= nil and player.crisis.active == true
 end
