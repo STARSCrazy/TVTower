@@ -1,11 +1,15 @@
 SuperStrict
 Import "Dig/base.util.data.bmx"
 Import "game.popularity.bmx"
+Import "game.balance.bmx"
 
 
 Type TGenrePopularity Extends TPopularity
 
 	Field broadCastCountSinceUpdate:Int = 0
+	'sum of broadcast weights (audience relative to the top channel *
+	'blocks), partially kept per update; high = genre aired a lot
+	Field saturation:Float = 0
 
 	Function Create:TGenrePopularity(referenceID:Int, popularity:Float = 0.0, longTermPopularity:Float = 0.0)
 		Local obj:TGenrePopularity = New TGenrePopularity
@@ -31,6 +35,8 @@ Type TGenrePopularity Extends TPopularity
 		obj.ChangeLowerBound                 = -35
 		obj.ChangeUpperBound                 =  35
 
+		obj.ApplyBalance()
+
 		obj.referenceID = referenceID
 		obj.SetPopularity(popularity)
 		obj.SetLongTermPopularity(longTermPopularity)
@@ -39,37 +45,54 @@ Type TGenrePopularity Extends TPopularity
 	End Function
 
 
-	'a programme just finished airing
+	'random drift values come from the config (also for loaded games,
+	'which saved the old values in the fields)
+	Method ApplyBalance()
+		TrendRandRangLower = -TGameBalance.genreTrendRandomRange
+		TrendRandRangUpper = TGameBalance.genreTrendRandomRange
+		ChanceToChangeCompletely = TGameBalance.genreLongTermChanceChangeCompletely
+		ChanceToChange = TGameBalance.genreLongTermChanceChange
+		ChanceToAdjustLongTermPopularity = TGameBalance.genreLongTermChanceAdjust
+		ChangeLowerBound = -TGameBalance.genreLongTermChangeRange
+		ChangeUpperBound = TGameBalance.genreLongTermChangeRange
+	End Method
+
+
+	'a programme just finished airing (called for every channel)
 	Method FinishBroadcastingProgramme(data:TData, blocks:Int)
 		Local quality:Float = data.GetFloat("attractionQuality", 0)
 		'scale audiencefactor (decrease total number by *0.75)
-		Local audienceFactor:Float = data.GetInt("audienceSum", 0) / (data.GetInt("broadcastTopAudience", 1) * 0.75)
+		Local audienceFactor:Float = data.GetFloat("audienceSum", 0) / (data.GetFloat("broadcastTopAudience", 1) * 0.75)
 		audienceFactor = Min(Max(audienceFactor, 0.1), 1)
 
-		Local changeVal:Float = quality * audienceFactor
+		Local blocksMod:Float
 		select blocks
-			case 1	changeVal :* 1
-			case 2	changeVal :* 1.4
-			case 3	changeVal :* 1.6
-			default	changeVal :* 1.8
+			case 1	blocksMod = 1
+			case 2	blocksMod = 1.4
+			case 3	blocksMod = 1.6
+			default	blocksMod = 1.8
 		end select
 
-		changeVal = Min(Max(changeVal, 0.25), 1.5)
-
-		ChangeTrend(changeVal)
-		'Print "BroadcastedProgramme: Change Trend '" + referenceGUID + "': " + changeVal +". New Trend: "+ Popularity
+		'old effect: a broadcast raises the trend (scaled by config)
+		If TGameBalance.genreBroadcastTrendBoost > 0
+			Local changeVal:Float = Min(Max(quality * audienceFactor * blocksMod, 0.25), 1.5)
+			ChangeTrend(changeVal * TGameBalance.genreBroadcastTrendBoost)
+		EndIf
 
 		Local wholeMarketQuote:Float = data.GetFloat("audienceWholeMarketQuote")
 		'do not count as broadcast if audience was too small
 		If Not wholeMarketQuote Or wholeMarketQuote >= 0.01
 			broadCastCountSinceUpdate:+ 1
-
-			'decrease popularity a bit with each broadcast
-			If Popularity > -5
-				Local diff:Float = 0.7^(broadCastCountSinceUpdate-1)
-				Popularity:- diff
-			EndIf
 		EndIf
+
+		'saturation: the more (and the more watched) a genre is aired,
+		'the more popularity it loses
+		Local weight:Float = audienceFactor * blocksMod
+		saturation :+ weight
+		If Popularity > LongTermPopularityLowerBound
+			Popularity = Max(LongTermPopularityLowerBound, Popularity - TGameBalance.genreBroadcastPopularityLoss * weight)
+		EndIf
+
 		'decrease long term popularity if genre was broadcasted too often
 		If broadCastCountSinceUpdate = 3 And LongTermPopularity > -5 Then SetLongTermPopularity(LongTermPopularity - 1)
 	End Method
@@ -98,25 +121,27 @@ Type TGenrePopularity Extends TPopularity
 	End Method
 
 	Method UpdatePopularity() override
-		'Increase popularity of programme genres not broadcasted (exclude erotic)
-		If broadCastCountSinceUpdate < 3 And referenceGUID.startsWith("moviegenre") And referenceGUID <> "moviegenre-8"
-			If Popularity < 0
-				Popularity:+ (7 - broadCastCountSinceUpdate)
-			ElseIf Popularity < 20
-				Popularity:+ (4 - broadCastCountSinceUpdate)
-			Else
-				Popularity:+ 1
+		ApplyBalance()
+
+		'genres aired little recover towards their long term popularity
+		'(exclude erotic)
+		If saturation < TGameBalance.genreQuietSaturation And referenceGUID.startsWith("moviegenre") And referenceGUID <> "moviegenre-8"
+			Local quietFactor:Float = 1.0
+			If TGameBalance.genreQuietSaturation > 0 Then quietFactor = 1.0 - saturation / TGameBalance.genreQuietSaturation
+			If Popularity < LongTermPopularity
+				Popularity = Min(LongTermPopularity, Popularity + TGameBalance.genreQuietRecovery * quietFactor)
 			EndIf
+			'the long term value itself recovers slowly (as before)
 			If LongTermPopularity < 0
-				SetLongTermPopularity(LongTermPopularity + (5 - broadCastCountSinceUpdate))
+				SetLongTermPopularity(LongTermPopularity + 5 * quietFactor)
 			ElseIf LongTermPopularity < 10
-				SetLongTermPopularity(LongTermPopularity + (3 - broadCastCountSinceUpdate))
+				SetLongTermPopularity(LongTermPopularity + 3 * quietFactor)
 			ElseIf LongTermPopularity < 20
-				SetLongTermPopularity(LongTermPopularity + 1)
+				SetLongTermPopularity(LongTermPopularity + 1 * quietFactor)
 			EndIf
-			'print "increasing popularity due to non-broadcast "+referenceGUID+ " "+ Popularity + " "+LongTermPopularity
 		EndIf
 		super.UpdatePopularity()
 		broadCastCountSinceUpdate = 0
+		saturation :* TGameBalance.genreSaturationKeep
 	EndMethod
 End Type

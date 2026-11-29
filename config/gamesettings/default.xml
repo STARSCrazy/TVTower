@@ -2,6 +2,25 @@
 <difficulties>
 	<!--1 = AI-controlled players always use the "normal" economy values; their difficulty then only sets the AI skill. 0 = AI players use the economy values of their difficulty-->
 	<aiUsesNormalEconomy value="1"/>
+	<!--engine balance for all players (not per difficulty); defaults in source/game.balance.bmx-->
+	<engineBalance>
+		<!--trailer: mod gain = whole market quote * factor * diminishing^(trailers before); audience effect = 0.5 * mod-->
+		<trailerQuoteFactor value="2.25"/>
+		<trailerDiminishing value="0.85"/>
+		<trailerModMax value="1.0"/><!--1.0 = at most +50% audience-->
+		<trailerDailyDecay value="0.22"/><!--share of the trailer effect lost per day-->
+		<!--genre popularity-->
+		<genreBroadcastPopularityLoss value="1.5"/><!--popularity lost per broadcast (weight 1 = top audience, 1 block)-->
+		<genreBroadcastTrendBoost value="0.0"/><!--old effect "broadcast raises trend" (1.0 = old value)-->
+		<genreSaturationKeep value="0.5"/><!--share of saturation kept per 12h update-->
+		<genreQuietSaturation value="1.0"/><!--below this saturation a genre recovers-->
+		<genreQuietRecovery value="5.0"/><!--recovery per 12h towards the long term popularity-->
+		<genreTrendRandomRange value="6"/><!--random trend change +- value/5 per update (old 15)-->
+		<genreLongTermChanceChangeCompletely value="1"/><!--percent (old 2)-->
+		<genreLongTermChanceChange value="8"/><!--cumulative percent (old 15)-->
+		<genreLongTermChanceAdjust value="18"/><!--cumulative percent (old 25)-->
+		<genreLongTermChangeRange value="20"/><!--random long term change +- value (old 35)-->
+	</engineBalance>
 	<easy>
 		<startMoney value="750000"/>
 		<startCredit value="250000"/>

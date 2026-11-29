@@ -3,6 +3,7 @@ Import "game.gameobject.bmx"
 Import "Dig/base.util.logger.bmx"
 Import "Dig/base.util.data.bmx"
 Import "Dig/base.util.data.xmlstorage.bmx"
+Import "game.balance.bmx"
 
 
 Type TPlayerDifficultyCollection Extends TGameObjectCollection
@@ -46,6 +47,7 @@ Type TPlayerDifficultyCollection Extends TGameObjectCollection
 		Add(hard)
 
 		_aiUsesNormalEconomy = difficultyConfig.GetInt("aiUsesNormalEconomy", 1) <> 0
+		TGameBalance.Load(difficultyConfig.GetData("engineBalance"))
 
 		_initializedDefaults = True
 
