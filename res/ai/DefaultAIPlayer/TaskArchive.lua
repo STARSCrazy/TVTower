@@ -171,9 +171,13 @@ function JobSellMovies:Tick()
 			if luaLicence ~= nil then
 				vm.luaId = luaLicence.Id
 				vm.sellWorth = AIEvaluate.SellWorth(env, luaLicence, player.Personality, player.Skill)
+				vm.sellPrice = env.sellPrice(luaLicence)
 			end
 		end
-		for _, newLicenceToSell in ipairs(self:PickLicencesToSell(movies, env.slotClasses, maxNew)) do
+		-- crisis: cash now counts more than keeping a licence that pays little
+		local cashPremium = 0
+		if AIEvaluate.InCrisis(player) then cashPremium = AIEvaluate.CRISIS_CASH_PREMIUM end
+		for _, newLicenceToSell in ipairs(self:PickLicencesToSell(movies, env.slotClasses, maxNew, cashPremium)) do
 			self:LogInfo("mark worst licence for selling: "..newLicenceToSell.Title .. " (sell worth " .. math.floor(newLicenceToSell.sellWorth) .. ")")
 			table.insert(toSell, newLicenceToSell.referenceId)
 
@@ -245,8 +249,9 @@ end
 -- up to maxCount licences to sell, most negative sell worth first. The
 -- ratings assume all other licences stay: after one sale, licences
 -- covering a class it covered are not sold in the same visit (they may
--- be needed now). classes: slot classes with coveredBy (luaLicence IDs)
-function JobSellMovies:PickLicencesToSell(movies, classes, maxCount)
+-- be needed now). classes: slot classes with coveredBy (luaLicence IDs);
+-- cashPremium (optional, crisis): see FindLicenceToSell
+function JobSellMovies:PickLicencesToSell(movies, classes, maxCount, cashPremium)
 	local picked = {}
 	local blocked = {}
 	local candidates = {}
@@ -262,7 +267,7 @@ function JobSellMovies:PickLicencesToSell(movies, classes, maxCount)
 		for _, vm in ipairs(candidates) do
 			if not coversBlocked(vm) then table.insert(free, vm) end
 		end
-		local worst = self:FindLicenceToSell(free)
+		local worst = self:FindLicenceToSell(free, cashPremium)
 		if worst == nil then break end
 		table.insert(picked, worst)
 		table.removeElement(candidates, worst)
@@ -275,11 +280,14 @@ end
 
 
 -- the archived licence with the most negative sell worth, nil if keeping
--- pays for all. movies: entries with "sellWorth"
-function JobSellMovies:FindLicenceToSell(movies)
+-- pays for all. movies: entries with "sellWorth" (and "sellPrice").
+-- cashPremium (optional): share of the sell price cash counts more than
+-- keeping (crisis): licences whose keep value is below it are sold too
+function JobSellMovies:FindLicenceToSell(movies, cashPremium)
 	local worst = nil
 	for _, movie in ipairs(movies) do
-		if movie.sellWorth ~= nil and movie.sellWorth < 0 and (worst == nil or movie.sellWorth < worst.sellWorth) then
+		local limit = (cashPremium or 0) * (movie.sellPrice or 0)
+		if movie.sellWorth ~= nil and movie.sellWorth < limit and (worst == nil or movie.sellWorth < worst.sellWorth) then
 			worst = movie
 		end
 	end

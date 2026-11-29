@@ -529,7 +529,7 @@ Type TAIBench
 			Return
 		EndIf
 		If isNew
-			stream.WriteLine("run,day,player,script,skill,styles,money,credit,netWorth,primeShare,totalShare,image,reach,bettyLove,contractsDone,contractsFailed,outageHours,luaErrors,aiTickMs,bankruptcies,minutes,aiTicks,aiMaxQueue")
+			stream.WriteLine("run,day,player,script,skill,styles,money,credit,netWorth,primeShare,totalShare,image,reach,bettyLove,contractsDone,contractsFailed,outageHours,luaErrors,aiTickMs,bankruptcies,minutes,aiTicks,aiMaxQueue,penalties,adIncome,creditInterest,stations,crisisEntries,crisisHours")
 		EndIf
 
 		Local primeShare:Float[4]
@@ -549,9 +549,18 @@ Type TAIBench
 			Local skill:String = player.GetAISkillGUID().ToLower()
 			Local usedStyles:String = "-"
 			If player.aiData And player.aiData.GetString("profileStyles", "") Then usedStyles = player.aiData.GetString("profileStyles", "")
+			'crisis mode of the current AI (entries, hours in crisis; "0" for others)
+			Local crisisEntries:String = "0"
+			Local crisisHours:String = "0"
+			If player.aiData
+				crisisEntries = player.aiData.GetString("crisisEntries", "0")
+				crisisHours = player.aiData.GetString("crisisHours", "0")
+			EndIf
 
 			Local aiTickMs:Float = 0
 			If dayTicks[i] > 0 Then aiTickMs = Float(dayEventTime[i]) / dayTicks[i]
+			'sums since the game start: ad penalties, ad and infomercial income, credit interest
+			Local totalFinance:TPlayerFinance = GetPlayerFinanceCollection().GetTotal(playerID)
 
 			Local fields:String[] = [..
 				String(run), String(day), String(playerID), CsvText(names[i]), skill, usedStyles, ..
@@ -564,7 +573,10 @@ Type TAIBench
 				String(contractsDone[i]), String(contractsFailed[i]), String(outageHours[i]), ..
 				String(luaErrorsBase[i] + lastAIErrors[i]), ..
 				StringHelper.printf("%.4f", [String(aiTickMs)]), ..
-				String(player.bankruptcyTimes.length), String(dayMinutes), String(dayTicks[i]), String(dayMaxQueue[i]) ..
+				String(player.bankruptcyTimes.length), String(dayMinutes), String(dayTicks[i]), String(dayMaxQueue[i]), ..
+				String(totalFinance.expense_penalty), String(totalFinance.income_ads), ..
+				String(totalFinance.expense_creditInterest), String(GetStationMap(playerID).GetStationCount()), ..
+				crisisEntries, crisisHours ..
 			]
 			stream.WriteLine(",".Join(fields))
 		Next

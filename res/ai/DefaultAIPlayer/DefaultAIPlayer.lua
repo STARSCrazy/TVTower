@@ -144,6 +144,33 @@ end
 -- created for a new game, a restarted AI or an old savegame without them.
 -- The legacy fields (Ventruesome, NewsPriority, ExpansionPriority,
 -- BrainSpeed, startTaskAtPriority) stay as mirrors of the profile.
+-- hourly: enters or leaves the crisis mode (AIEvaluate.UpdateCrisis) from
+-- own finance data; only with the skill switch useROIExpansion
+function DefaultAIPlayer:UpdateCrisis()
+	if self.Skill == nil or self.Skill.useROIExpansion ~= true then
+		self.crisis = nil
+		return
+	end
+	local finance = {
+		money = TVT:GetMoney(),
+		credit = MY.GetCredit(-1),
+		creditAvailable = MY.GetCreditAvailable(),
+		fixedCosts = (self.Budget and self.Budget.CurrentFixedCosts) or 0
+	}
+	local state, change = AIEvaluate.UpdateCrisis(self.crisis, finance, self.Personality)
+	self.crisis = state
+	if state.active then state.hours = state.hours + 1 end
+	-- for the benchmark (CSV columns crisisEntries, crisisHours)
+	MY.SetAIStringData("crisisEntries", tostring(state.entries))
+	MY.SetAIStringData("crisisHours", tostring(state.hours or 0))
+	if change ~= nil then
+		local enter, exit = AIEvaluate.CrisisLevels(finance.fixedCosts, self.Personality)
+		self:LogInfo(string.format("CRISIS %s #%d: day %d %02d:00 money=%d credit=%d creditAvailable=%d fixedCosts=%d enter<%d exit>=%d",
+			change, state.entries, self.gameDay or 0, self.hour or 0, finance.money, finance.credit, finance.creditAvailable, finance.fixedCosts, enter, exit))
+	end
+end
+
+
 function DefaultAIPlayer:initProfile()
 	if self.Skill == nil or self.Personality == nil then
 		local mainStyle = AIProfile.GetMainStyle(TVT.ME, TVT.GetGameID())
@@ -1106,6 +1133,7 @@ function OnMinute(number)
 		if player.hour == 0 then
 			player.gameDay = TVT:GetDaysRun() + 1
 		end
+		player:UpdateCrisis()
 	end
 
 	if minute == 6 then

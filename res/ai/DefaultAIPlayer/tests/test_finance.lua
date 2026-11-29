@@ -175,3 +175,147 @@ function Test_UnusedAbonnementDowngraded()
 	LuaTest.AssertEquals(0, TaskNewsAgency.PlannedLevel(1, 1, true), "down to none")
 end
 
+
+-- ===== crisis mode =====
+
+local function personalityRisk(risk)
+	local p = AIPersonality()
+	p.risk = risk
+	return p
+end
+
+
+-- in debt beyond what the personality accepts, or with money and the
+-- remaining credit line below the fixed costs of a day, the AI enters the
+-- crisis mode
+function Test_CrisisEntersOnDebt()
+	local p = personalityRisk(5)
+	local fixedCosts = 400000
+	local finance = { money = 1000000, credit = 0, creditAvailable = 500000, fixedCosts = fixedCosts }
+	local state, change = AIEvaluate.UpdateCrisis(nil, finance, p)
+	LuaTest.AssertEquals(false, state.active, "enough money: no crisis")
+	LuaTest.AssertEquals(nil, change, "no change")
+
+	finance.money = -300000
+	state, change = AIEvaluate.UpdateCrisis(state, finance, p)
+	LuaTest.AssertEquals(true, state.active, "deep in debt: crisis")
+	LuaTest.AssertEquals("enter", change, "entered")
+	LuaTest.AssertEquals(1, state.entries, "counted")
+
+	-- little money and the credit line nearly used up
+	state = AIEvaluate.UpdateCrisis(nil, { money = 150000, credit = 900000, creditAvailable = 100000, fixedCosts = fixedCosts }, p)
+	LuaTest.AssertEquals(true, state.active, "credit at the limit: crisis")
+	-- little money, but credit to cover it
+	state = AIEvaluate.UpdateCrisis(nil, { money = 150000, credit = 0, creditAvailable = 500000, fixedCosts = fixedCosts }, p)
+	LuaTest.AssertEquals(false, state.active, "credit covers: no crisis")
+	-- start of the game: small fixed costs, the levels have a floor
+	state = AIEvaluate.UpdateCrisis(nil, { money = 20000, credit = 500000, creditAvailable = 0, fixedCosts = 10000 }, p)
+	LuaTest.AssertEquals(true, state.active, "broke at the start: crisis")
+
+	-- in a crisis no stations, auctions or licences beyond fillers
+	globalPlayer = { crisis = { active = true }, hour = 10, maxTopicalityBlocksCount = 0 }
+	local job = LuaTest.NewInstance(JobBidAuctions, { Task = { CurrentBudget = 1000000, blocksCount = 100 } })
+	LuaTest.AssertEquals(false, job:IsBidding(), "no auctions")
+	local buy = LuaTest.NewInstance(JobBuyMovies, { Task = { CurrentBudget = 1000000, blocksCount = 100 } })
+	LuaTest.AssertEquals(false, buy:IsBuying(), "no licences with a stock")
+	buy.Task.blocksCount = 10
+	LuaTest.AssertEquals(true, buy:IsBuying(), "emergency fillers")
+	globalPlayer.crisis = nil
+	LuaTest.AssertEquals(true, job:IsBidding(), "auctions again after the crisis")
+end
+
+
+-- in a crisis the licence that pays least is sold for cash, even if its
+-- sell worth is slightly positive
+function Test_CrisisSellsWorstLicence()
+	local job = LuaTest.NewInstance(JobSellMovies, { LogLevel = LOG_OFF })
+	local movies = {
+		{ Title = "good", luaId = 1, sellWorth = 200, sellPrice = 100 },
+		{ Title = "weak", luaId = 2, sellWorth = 10, sellPrice = 100 },
+		{ Title = "fair", luaId = 3, sellWorth = 50, sellPrice = 100 }
+	}
+	LuaTest.AssertEquals(0, #job:PickLicencesToSell(movies, {}, 4), "normally all are kept")
+	local picked = job:PickLicencesToSell(movies, {}, 4, AIEvaluate.CRISIS_CASH_PREMIUM)
+	LuaTest.AssertEquals(1, #picked, "crisis: one licence below the cash premium")
+	LuaTest.AssertEquals("weak", picked[1].Title, "the one that pays least")
+end
+
+
+-- a risky personality accepts some debt before the crisis and leaves it
+-- sooner; a cautious one enters early. In a crisis a risky AI still
+-- takes medium-risk contracts, a cautious one only safe ones.
+function Test_CrisisRiskTolerance()
+	local fixedCosts = 400000
+	local function entersAt(money, creditAvailable, risk)
+		local state = AIEvaluate.UpdateCrisis(nil, { money = money, credit = 0, creditAvailable = creditAvailable, fixedCosts = fixedCosts }, personalityRisk(risk))
+		return state.active
+	end
+	-- debt: risk 3 none, risk 5 half a day of fixed costs, risk 8 1.25 days
+	LuaTest.AssertEquals(true, entersAt(-50000, 2000000, 3), "risk 3: any debt is a crisis")
+	LuaTest.AssertEquals(false, entersAt(-50000, 2000000, 5), "risk 5: a little debt is tolerated")
+	LuaTest.AssertEquals(true, entersAt(-300000, 2000000, 5), "risk 5: deeper debt is a crisis")
+	LuaTest.AssertEquals(false, entersAt(-300000, 2000000, 8), "risk 8: deeper debt is tolerated")
+	LuaTest.AssertEquals(true, entersAt(-600000, 2000000, 8), "risk 8: very deep debt is a crisis")
+	-- cushion of money and credit: risk 3 1.4 days, risk 5 1 day, risk 8 0.4
+	LuaTest.AssertEquals(true, entersAt(450000, 0, 3), "risk 3: enters with a thin cushion")
+	LuaTest.AssertEquals(false, entersAt(450000, 0, 5), "risk 5: not yet")
+	LuaTest.AssertEquals(true, entersAt(350000, 0, 5), "risk 5: below a day")
+	LuaTest.AssertEquals(false, entersAt(350000, 0, 8), "risk 8: still enough")
+	local enterLow = AIEvaluate.CrisisLevels(fixedCosts, personalityRisk(3))
+	local enterHigh = AIEvaluate.CrisisLevels(fixedCosts, personalityRisk(8))
+	assert(enterHigh < enterLow, "risky enters later")
+	local _, _, hoursHigh = AIEvaluate.CrisisLevels(fixedCosts, personalityRisk(8))
+	local _, _, hoursLow = AIEvaluate.CrisisLevels(fixedCosts, personalityRisk(3))
+	assert(hoursHigh < hoursLow, "risky leaves sooner")
+
+	assert(AIEvaluate.CrisisMaxFail(personalityRisk(8)) > 0.2, "risky: medium-risk contracts in a crisis")
+	assert(AIEvaluate.CrisisMaxFail(personalityRisk(3)) <= 0.05, "cautious: only safe contracts")
+	-- the ad agency in a crisis: drops what the personality finds too risky
+	local function contract(minAudience)
+		return {
+			GetID = function() return minAudience end, GetProfit = function() return 30000 end,
+			GetPenalty = function() return 30000 end, GetSpotCount = function() return 3 end,
+			GetMinAudience = function() return minAudience end, GetLimitedToTargetGroup = function() return 0 end,
+			GetDaysToFinish = function() return 1 end, GetLimitedToProgrammeGenre = function() return -1 end,
+			GetLimitedToProgrammeFlag = function() return 0 end, GetForbiddenProgrammeFlag = function() return 0 end
+		}
+	end
+	local slots = {}
+	for i = 1, 7 do slots[i] = { audienceFor = function() return 100000 end, genre = 1, flags = 0 } end
+	-- 7 slots each made with ~0.7: ~5 uses for 3 spots, fails with ~0.16
+	local medium = contract(90000)
+	local _, fail = AIEvaluate.ContractValue({ me = 1 }, medium, slots, personalityRisk(5))
+	assert(fail > 0.1 and fail < 0.3, "medium risk: " .. fail)
+	local env = { me = 1, crisis = true }
+	LuaTest.AssertEquals(1, #TaskAdAgency.RankOffers(env, { medium }, slots, personalityRisk(8), nil), "risky takes it in a crisis")
+	LuaTest.AssertEquals(0, #TaskAdAgency.RankOffers(env, { medium }, slots, personalityRisk(3), nil), "cautious does not")
+end
+
+
+-- the crisis ends only after the money stayed above the exit level for
+-- some hours; a relapse starts the count again
+function Test_CrisisExitHysteresis()
+	local p = personalityRisk(5)
+	local fixedCosts = 400000
+	local enter, exit, hours = AIEvaluate.CrisisLevels(fixedCosts, p)
+	assert(exit > enter, "exit above enter")
+	local state = { active = true, okHours = 0, entries = 1 }
+	local finance = { money = math.floor((enter + exit) / 2), credit = 0, creditAvailable = 0, fixedCosts = fixedCosts }
+	state = AIEvaluate.UpdateCrisis(state, finance, p)
+	LuaTest.AssertEquals(true, state.active, "between the levels: still in crisis")
+	finance.money = exit + 1000
+	local change
+	for i = 1, hours - 1 do
+		state, change = AIEvaluate.UpdateCrisis(state, finance, p)
+		LuaTest.AssertEquals(true, state.active, "recovering, hour " .. i)
+	end
+	-- relapse
+	finance.money = enter + 1000
+	state = AIEvaluate.UpdateCrisis(state, finance, p)
+	LuaTest.AssertEquals(0, state.okHours, "count starts again")
+	finance.money = exit + 1000
+	for i = 1, hours do state, change = AIEvaluate.UpdateCrisis(state, finance, p) end
+	LuaTest.AssertEquals(false, state.active, "recovered")
+	LuaTest.AssertEquals("exit", change, "left")
+	LuaTest.AssertEquals(1, state.entries, "entries kept")
+end
