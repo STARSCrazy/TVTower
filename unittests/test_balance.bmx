@@ -161,11 +161,18 @@ Type BalanceTest Extends TTest
 		assertEqualsF(0.5, effect, 0.0001)
 	End Method
 
-	Method TestTrailerDecaysPerDay() { test }
+	Method TestTrailerDecaysByElapsedTime() { test }
 		Local data:TProgrammeData = New TProgrammeData
 		data.AddTrailerEffect(1, CrQuote(0.08))
 		Local before:Float = data.GetTrailerMod(1).GetTotalAverage()
-		data.DecayTrailerMods()
+		'one hour (e.g. 23:00 -> 00:00) loses only about 1 %
+		data.DecayTrailerMods(1)
+		Local afterHour:Float = data.GetTrailerMod(1).GetTotalAverage()
+		assertTrue(afterHour > before * 0.985, "one hour keeps > 98.5 %, got " + (afterHour / before))
+		'a full day (24 hourly steps) loses trailerDailyDecay
+		For Local h:Int = 1 Until 24
+			data.DecayTrailerMods(1)
+		Next
 		assertEqualsF(before * (1 - TGameBalance.trailerDailyDecay), data.GetTrailerMod(1).GetTotalAverage(), 0.0001)
 		'decay does not create missing mods
 		assertNull(data.GetTrailerMod(2, False))

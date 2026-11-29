@@ -8,7 +8,7 @@
 		<trailerQuoteFactor value="2.25"/>
 		<trailerDiminishing value="0.85"/>
 		<trailerModMax value="1.0"/><!--1.0 = at most +50% audience-->
-		<trailerDailyDecay value="0.22"/><!--share of the trailer effect lost per day-->
+		<trailerDailyDecay value="0.22"/><!--share of the trailer effect lost per 24 hours since the trailer (applied hourly)-->
 		<!--genre popularity-->
 		<genreBroadcastPopularityLoss value="1.5"/><!--popularity lost per broadcast (weight 1 = top audience, 1 block)-->
 		<genreBroadcastTrendBoost value="0.0"/><!--old effect "broadcast raises trend" (1.0 = old value)-->

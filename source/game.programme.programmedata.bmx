@@ -252,6 +252,13 @@ Type TProgrammeDataCollection Extends TGameObjectCollection
 	End Method
 
 
+	Method DecayTrailerMods:Int(hours:Float = 1.0)
+		For Local data:TProgrammeData = EachIn entries.Values()
+			If data.trailerMods.length > 0 Then data.DecayTrailerMods(hours)
+		Next
+	End Method
+
+
 	Method RefreshTopicalities:Int()
 		'TODO a modifier depending on the number of days played could be passed
 		'the more days, the more movies, the more time until fully recovered
@@ -259,7 +266,6 @@ Type TProgrammeDataCollection Extends TGameObjectCollection
 		For Local data:TProgrammeData = EachIn entries.Values()
 			data.RefreshTopicality()
 			data.RefreshTrailerTopicality()
-			data.DecayTrailerMods()
 		Next
 	End Method
 
@@ -1822,9 +1828,10 @@ Type TProgrammeData Extends TBroadcastMaterialSource {_exposeToLua}
 	End Method
 
 
-	'trailer effects fade each day (people forget the trailer)
-	Method DecayTrailerMods()
-		Local keep:Float = 1.0 - TGameBalance.trailerDailyDecay
+	'trailer effects fade with the time since the trailer (people forget
+	'it): trailerDailyDecay per 24 hours, applied every game hour
+	Method DecayTrailerMods(hours:Float = 1.0)
+		Local keep:Float = Float((1.0 - TGameBalance.trailerDailyDecay) ^ (hours / 24.0))
 		For Local trailerMod:TAudience = EachIn trailerMods
 			trailerMod.Multiply(keep)
 		Next

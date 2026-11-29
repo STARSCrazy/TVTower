@@ -7206,6 +7206,9 @@ endrem
 		'=== UPDATE WORLD / WEATHER AUDIENCE MODIFIERS ===
 		GetGame().UpdateBaseGameModifiers()
 
+		'=== TRAILER EFFECTS FADE WITH TIME ===
+		GetProgrammeDataCollection().DecayTrailerMods(1)
+
 		'=== EXPIRED AD CONTRACTS ===
 		'classic: contracts end with the broadcast of the evening (after
 		'midnight); midnight deadlines are handled in OnDay
