@@ -612,3 +612,24 @@ Drei Regeländerungen für alle Spieler, Mensch und KI, auf Manuels Wunsch. Die 
 
 **Hinweis für Spieler (Changelog-Zeile):** Programme mit mehreren Flags verlieren nicht mehr die Hälfte ihrer Zuschauer; Genres nutzen sich ab, wenn alle Sender sie oft zeigen, und erholen sich in Sendepausen; Trailer bringen spürbar mehr Zuschauer (+9 % je Primetime-Trailer, höchstens +50 %), verblassen aber um 22 % pro Tag.
 - Das Repo führt kein eigenes Changelog; `tools/changeLog.sh` erzeugt es aus `git log`. Die Zeile steht deshalb hier und in den Commit-Betreffs.
+
+## 2026-11-29 – Task 9: Betty, gezielte Sabotage, Produktionsfokus
+
+**Umsetzung**
+- Neuer `TaskBetty` (Supermarkt kaufen, bei Betty abgeben). Wert je Geschenk: `AIEvaluate.PresentWorth`. Gekauft wird nur, wenn danach noch 2 Tage Fixkosten übrig sind, keine Krise herrscht und das Image die Zuneigung nicht deckelt (1,5 × Image; in `game.betty.bmx` ist die Deckelung derzeit auskommentiert, die KI nimmt sie trotzdem an). Geschenkwerte stammen aus Spielwissen (wie ein erfahrener Mensch); negative Geschenke nie. Frühe Phase: Priorität 0,3.
+- Sabotage: `PickSabotageTarget` wählt den stärksten Gegner nach vergangenem Marktanteil (24 h) und Image – nur öffentliche Daten. Chance `SabotageChance` = 0,1 × Aggression (3 = die alten 30 %), eine Entscheidung je Terrorwelle (vorher wurde bei jedem Besuch neu gewürfelt).
+- Produktion: Budget = alte Tabelle × Produktions-/Geld-Verhältnis von Persönlichkeit und Phase, nichts in der Krise, unter 0,35 nichts (außer für den Kultur-Preis). Studio wird nur gemietet, wenn das Budget ≥ 20 Tagesmieten. Drehbücher nach Genre-Gewicht und Producer-Fokus (Show/Serie/Film, schon in Task 3 gewählt und gespeichert).
+- Preise: `AwardInterest` (Image-/Geld-Gewicht) skaliert Kultur-News (×3 bei Interesse 1), News-Preis-Priorität und Produktion für Preise.
+- Betty-Faktor: positive Punkte 0,01 statt 0,1 je Punkt und weiche Grenze (tanh) – Kultur unterschiedlicher Qualität ist nicht mehr gleich viel wert.
+- Bench-CSV: Spalten `bettyPresents, bettySpend, sabotages, sabotageTargets, productions`.
+
+**Tests:** 9 neue Lua-Tests (test_betty.lua), vorher rot (fehlende Funktionen, „graded: 0.5 < 0.5“), jetzt 77/77 grün; Gesamt 123 Tests, 11 bekannte alte Fehler.
+
+**Bench (je 28 Tage, hard, 24h-Modus)** – gelaufen vor der Korrektur „eine Sabotage-Entscheidung je Terrorwelle“ (danach war der PC für einen anderen Agenten gesperrt; Wiederholung offen). Darum sabotierten Saboteur (≈ 18) und Image (≈ 14) noch fast gleich oft.
+- t9 gegen t8 (16 Spiele, rotiert): Tag 28 +0,41 ± 0,44 für t9 (n. s.), 11 von 16 Siegen; Image +3,1, Kredit −148 k*, aiTickMs +0,10 ms je Minute* (Mehrkosten; Ursache nicht gemessen).
+- Betty-Liebe Tag 28 nach Hauptstil, t9 (t8): Image 1334 (907), Producer 1195 (708), Specialist 826 (543); Growth 548 (780), Saboteur 602 (738) – steigt bei Betty/Image-Gewicht, sinkt bei Geld-Stilen (Geschenke der anderen senken die eigene Liebe).
+- Sabotage trifft in 64 % der Fälle den Marktanteils-Führer des Vortags (Zufall: 33 %).
+- 4 × t9 hard (12 Spiele): Score je Hauptstil Growth +0,61, Saboteur +0,33, Producer −0,04, Expander −0,06, Specialist −0,46, Image −0,53; t8 zum Vergleich Image −0,42, Producer +0,44. Kein Stil hoffnungslos, Image bleibt der schwächste.
+- Klassik (4 × t9, 3 Tage): 0 Lua-Fehler, 0 Fehlerzeilen. Die alten Fehler `AIEngine.lua:315/310` stammten aus dem Klassik-Zweig vor 1147f4d3 (Nil-Schutz der Raum-Ereignisse) und treten nicht mehr auf.
+
+**Offen:** Serien mit dem Endstand wiederholen (Sabotage je Welle, Rechenzeit). `TaskSchedule.lua:2861 GetBlocks` (nil) seit Task 7, 1 Lauf mit 4 Lua-Fehlern; t8-Serie hatte 1 Hänger (alte KI).
