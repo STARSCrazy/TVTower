@@ -633,3 +633,10 @@ Drei Regeländerungen für alle Spieler, Mensch und KI, auf Manuels Wunsch. Die 
 - Klassik (4 × t9, 3 Tage): 0 Lua-Fehler, 0 Fehlerzeilen. Die alten Fehler `AIEngine.lua:315/310` stammten aus dem Klassik-Zweig vor 1147f4d3 (Nil-Schutz der Raum-Ereignisse) und treten nicht mehr auf.
 
 **Offen:** Serien mit dem Endstand wiederholen (Sabotage je Welle, Rechenzeit). `TaskSchedule.lua:2861 GetBlocks` (nil) seit Task 7, 1 Lauf mit 4 Lua-Fehlern; t8-Serie hatte 1 Hänger (alte KI).
+
+**Korrekturrunde 1 (Sabotage einmal je Terrorwelle, gemeinsame Entscheidung von Nachrichtenagentur und Schilderprüfung):**
+- t9 gegen t8 (16 × 28): +0,37 ± 0,41 für t9 (n. s.), 12 von 16 Siegen; aiTickMs jetzt n. s. (−0,01).
+- Sabotagen je KI über 28 Tage: Saboteur 6–7, Image 1–2 (vorher 18 zu 14); 65–69 % treffen den Führenden.
+- 4 × t9 hard: Score je Hauptstil von +0,29 (Saboteur) bis −0,24 (Expander, Specialist); kein Stil hoffnungslos.
+- Klassik 4 × 3 Tage: 0 Lua-Fehler, aber 2 Spieler-Tage mit je 1 Ausfallstunde (offen).
+- Image-Einheit der Betty-Deckelung geprüft: Prozent (0–100), passt zur Engine.
