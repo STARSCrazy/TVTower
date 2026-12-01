@@ -90,7 +90,9 @@ Type TGenrePopularity Extends TPopularity
 		Local weight:Float = audienceFactor * blocksMod
 		saturation :+ weight
 		If Popularity > LongTermPopularityLowerBound
+			Local before:Float = Popularity
 			Popularity = Max(LongTermPopularityLowerBound, Popularity - TGameBalance.genreBroadcastPopularityLoss * weight)
+			If referenceGUID.StartsWith("moviegenre") Then genreMoveByBroadcast :+ Abs(Popularity - before)
 		EndIf
 
 		'decrease long term popularity if genre was broadcasted too often

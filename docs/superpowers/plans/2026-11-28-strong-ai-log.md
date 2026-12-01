@@ -697,3 +697,15 @@ Drei Regeländerungen für alle Spieler, Mensch und KI, auf Manuels Wunsch. Die 
 | hard gegen normal (23 gültig) | +0,435 ± 0,376 für hard, signifikant | 14 von 23 | 1 Hänger (PlayersOnMinute, bekannt) |
 | t10 gegen t9 (16 Spiele) | +0,323 ± 0,390, n. s. | 12 von 16 | aiTickMs +0,17*, gemessen vor dem letzten Cache |
 | Klassik (4 × 3 Tage) | 0 Lua-Fehler | – | 3 Ausfallstunden (offen) |
+
+## 2026-12-01 – Genre-Beliebtheit bewegt sich stärker (Wunsch Manuel)
+
+Ziel: Die Beliebtheit der Film-Genres soll sich über die Zeit stärker ändern. Messung: neue Zeile `genre day N` im Bench-Log (Beliebtheit/Langzeitwert je Genre), dazu Summe der Änderungen durch Ausstrahlungen und durch das 12-h-Update. Ausgewertet nur Film-Genres 0–18, je 4 Partien × 28 Tage, 4 × hard.
+
+| Variante | Zittern | Langzeit-Wechsel (komplett/ändern/anpassen, Spanne) | je Tag | je Woche | Spanne im Spiel | Abstand der Genres |
+|---|---|---|---|---|---|---|
+| g0 bisher | 6 | 1/8/18, ±20 | 3,3 | 9,1 | 32 | 16,8 |
+| g1 alte Werte vor Task 8 | 15 | 2/15/25, ±35 | 5,6 | 16,2 | 51 | 22,3 |
+| **g2 übernommen** | 6 | 3/20/30, ±35 | 5,6 | 17,6 | 53 | 21,3 |
+
+g2: wenig Zittern, dafür öfter Trendwechsel, die einige Tage halten. Kontrolle 8 × 28 (hard/normal/easy/ref, 7 gültig, 1 Hänger): hard +0,65 ± 0,28 vorne; normal und easy tauschen, bei ±0,5–0,6 nicht aussagekräftig. Rechenzeit ist laut Manuel kein Abnahmekriterium mehr.

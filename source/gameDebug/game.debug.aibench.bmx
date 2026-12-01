@@ -442,6 +442,13 @@ Type TAIBench
 
 		Local realSeconds:Float = (Time.MilliSecsLong() - dayRealTime) / 1000.0
 		Log("day " + day + " done in " + StringHelper.printf("%.1f", [String(realSeconds)]) + " s (minutes=" + dayMinutes + ")")
+		Log("genre popularity moved (summed, since start): broadcasts=" + StringHelper.printf("%.1f", [String(TPopularity.genreMoveByBroadcast)]) + " update=" + StringHelper.printf("%.1f", [String(TPopularity.genreMoveByUpdate)]))
+		Local genreLine:String = ""
+		For Local pop:TPopularity = EachIn GetPopularityManager().popularities.Values()
+			If Not pop.referenceGUID.StartsWith("moviegenre") Then Continue
+			genreLine :+ " " + pop.referenceGUID.Replace("moviegenre-", "g") + "=" + Int(pop.Popularity) + "/" + Int(pop.LongTermPopularity)
+		Next
+		Log("genre day " + day + ":" + genreLine)
 		dayRealTime = Time.MilliSecsLong()
 		For Local i:Int = 0 Until 4
 			dayEventTime[i] = 0

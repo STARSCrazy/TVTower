@@ -59,9 +59,11 @@ Type TPopularityManager
 
 		'print "TPopularityManager: Updating popularities"
 		For Local popularity:TPopularity = EachIn popularities.Values()
+			Local before:Float = popularity.Popularity
 			popularity.UpdatePopularity()
 			popularity.AdjustTrendDirectionRandomly()
 			popularity.UpdateTrend()
+			If popularity.referenceGUID.StartsWith("moviegenre") Then TPopularity.genreMoveByUpdate :+ Abs(popularity.Popularity - before)
 			'print " - referenceGUID "+popularity.referenceGUID + ":  P: " + popularity.Popularity + " - L: " + popularity.LongTermPopularity + " - T: " + popularity.Trend + " - S: " + popularity.Surfeit
 		Next
 		'reset time till next update
@@ -96,6 +98,12 @@ End Function
 
 
 Type TPopularity
+	'statistics for the AI benchmark (not saved): summed absolute change
+	'of the movie genre popularities by broadcasts and by the periodic
+	'update (recovery, trend, random drift)
+	Global genreMoveByBroadcast:Double
+	Global genreMoveByUpdate:Double
+
 	Field ID:Int
 	Field referenceID:Int
 	Field referenceGUID:String

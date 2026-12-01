@@ -16,10 +16,10 @@
 		<genreQuietSaturation value="1.0"/><!--below this saturation a genre recovers-->
 		<genreQuietRecovery value="5.0"/><!--recovery per 12h towards the long term popularity-->
 		<genreTrendRandomRange value="6"/><!--random trend change +- value/5 per update (old 15)-->
-		<genreLongTermChanceChangeCompletely value="1"/><!--percent (old 2)-->
-		<genreLongTermChanceChange value="8"/><!--cumulative percent (old 15)-->
-		<genreLongTermChanceAdjust value="18"/><!--cumulative percent (old 25)-->
-		<genreLongTermChangeRange value="20"/><!--random long term change +- value (old 35)-->
+		<genreLongTermChanceChangeCompletely value="3"/><!--percent (old 2)-->
+		<genreLongTermChanceChange value="20"/><!--cumulative percent (old 15)-->
+		<genreLongTermChanceAdjust value="30"/><!--cumulative percent (old 25)-->
+		<genreLongTermChangeRange value="35"/><!--random long term change +- value (old 35)-->
 	</engineBalance>
 	<easy>
 		<startMoney value="750000"/>
