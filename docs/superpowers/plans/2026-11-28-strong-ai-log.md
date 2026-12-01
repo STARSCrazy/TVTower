@@ -709,3 +709,11 @@ Ziel: Die Beliebtheit der Film-Genres soll sich über die Zeit stärker ändern.
 | **g2 übernommen** | 6 | 3/20/30, ±35 | 5,6 | 17,6 | 53 | 21,3 |
 
 g2: wenig Zittern, dafür öfter Trendwechsel, die einige Tage halten. Kontrolle 8 × 28 (hard/normal/easy/ref, 7 gültig, 1 Hänger): hard +0,65 ± 0,28 vorne; normal und easy tauschen, bei ±0,5–0,6 nicht aussagekräftig. Rechenzeit ist laut Manuel kein Abnahmekriterium mehr.
+
+## 2026-12-01 – Task 11, Tuning-Runde 2 (Saboteur)
+
+Saboteur: profitImage 25 → 15, Genre-Vorlieben Action/Thriller/Krimi 1,1. Alle Serien schon mit den neuen Genre-Werten.
+- hard/normal/easy/ref (20 × 28): hard +0,595 ± 0,323, normal +0,002, easy −0,259, ref −0,338. hard nicht schlechter als Runde 1 (+0,561) → behalten.
+- 4 × hard, Siege je Hauptstil (20 Spiele): Growth 7, Producer 4, Specialist 3, Image 3, Saboteur 2 (vorher 1), Expander 1 (vorher 2).
+- 0 Lua-Fehler, 0 Ausfallstunden, 0 Pleiten, keine Abstürze/Hänger.
+- Offen: Expander knapp unter 2 Siegen (Rauschen möglich); easy liegt knapp über der Referenz (Plan: easy < ref).

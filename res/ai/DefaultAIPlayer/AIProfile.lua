@@ -227,8 +227,9 @@ AIProfile.STYLE_PRESETS = {
 	Specialist = { profitImage = 45, expansionDrive = 4, aggression = 2, production = 3,
 		genreWeights = {}, targetGroupWeights = {} },
 	-- targeted sabotage against the strongest opponent, snatching auctions
-	Saboteur = { profitImage = 25, expansionDrive = 5, aggression = 9, production = 2,
-		genreWeights = {}, targetGroupWeights = {} },
+	Saboteur = { profitImage = 15, expansionDrive = 5, aggression = 9, production = 2,
+		genreWeights = { [GENRE.Action] = 1.1, [GENRE.Thriller] = 1.1, [GENRE.Crime] = 1.1 },
+		targetGroupWeights = {} },
 	-- early many stations, cable, satellites
 	Expander = { profitImage = 30, expansionDrive = 10, aggression = 2, production = 2,
 		genreWeights = {}, targetGroupWeights = {} },
