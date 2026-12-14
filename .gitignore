@@ -31,3 +31,6 @@ TVTower.desktop
 
 # debug info of the AI benchmark build (post.bmk, -gdb)
 *.exe.debug
+/.mcp.json
+/.claude/skills
+/.agents/skills
