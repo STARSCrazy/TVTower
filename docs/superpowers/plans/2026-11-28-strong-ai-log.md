@@ -737,3 +737,21 @@ Saboteur: profitImage 25 → 15, Genre-Vorlieben Action/Thriller/Krimi 1,1. Alle
 - aiTickMs +0,48 ms gegenüber der Referenz (signifikant); laut Manuel kein Abnahmekriterium mehr.
 - hard > normal > easy: hard ist in jeder Serie klar vorn. normal und easy liegen seit Runde 1 im Rauschen voneinander (r1 normal vorn, r3 normal vorn, r4 easy vorn); easy schlägt die Referenz. Mit dem Wunsch „easy nutzt alle Spielfunktionen" (7c522aaa) reichen Denkpausen und Fehler allein nicht, um easy unter die Referenz zu drücken.
 - Tests: Lua 88/88 grün, gesamt 123 Tests, nur die 11 bekannten alten Fehler. GUI-Build OK.
+
+## 2026-12-16 – easy schwächer (Wunsch Manuel) und Dauer bis zum Betty-Sieg
+
+**easy** (hard/normal/easy/ref, je 20 × 28 Tage):
+
+| Variante | hard | normal | easy | ref | easy-Ausfallstunden |
+|---|---|---|---|---|---|
+| vorher (r4) | +0,679 | −0,125 | −0,017 | −0,537 | 17 |
+| e1: ohne Slot-Verbesserung | +0,593 | +0,118 | −0,228 | −0,483 | 0 |
+| e2: e1 + ohne Trailerplan, mistakeRate 0,5 | +0,645 | +0,038 | −0,255 | −0,481 | 14 |
+| **e3 übernommen:** e1 + ohne Trailerplan, brainSpeed 2, Schwelle 25, Rauschen 0,5 | +0,517 | +0,053 | −0,328 | −0,242 | 33 |
+
+e3 erfüllt hard > normal > easy und easy < ref. Ausfallstunden easy: 33 in 532 Spieler-Tagen (normal in derselben Serie 15, also nahe am Rauschen). Lua 88/88, gesamt 11 bekannte Fehler.
+
+**Betty-Sieg** (Mission „Betty 100 %" = 10 000 Punkte; 8 × 240 Tage, 4 × hard; 5 gültig, 2 Hänger, 1 Absturz):
+- Erster Spieler bei 10 000 an Tag 113, 114, 115, 132, 132 (Mittel ≈ 121, rund 4 Monate).
+- Bester Wert an Tag 28: 760–2310, an Tag 56: 2650–5170.
+- Geschenke: der spätere Sieger gab bis Tag 135 rund 30 Geschenke für zusammen ≈ 190 000 – bei 20–75 Mio. Geld auf dem Konto ab Tag 60.

@@ -63,15 +63,17 @@ end
 -- presets per level; brainSpeed is a range {min, max}
 -- Game knowledge (the use* switches of AISkill.KNOWLEDGE): hard uses all
 -- of it, normal most (no planned audience flow, no head-to-head check),
--- easy little (trailers for the next prime-time film only).
+-- easy none.
 AISkill.PRESETS = {
-	-- easy plays with all features (slot improvement, ads, stations by
-	-- return); it is weaker only by its decisions: slow thinking, noisy
-	-- priorities, mistakes and little game knowledge
-	easy   = { brainSpeed = {3, 3}, startTaskAtPriority = 22, priorityNoise = 0.35, planDays = 1, mistakeRate = 0.25,
-	           useSlotImprovement = true, useROIExpansion = true, useAdAssignment = true,
+	-- easy keeps value-based ads and stations by return, but does not
+	-- improve planned slots, thinks slowly,
+	-- has noisy priorities, makes mistakes and uses no game knowledge.
+	-- Benches: with only slower thinking and mistakes easy stayed level
+	-- with normal and above the reference AI.
+	easy   = { brainSpeed = {2, 2}, startTaskAtPriority = 25, priorityNoise = 0.5, planDays = 1, mistakeRate = 0.25,
+	           useSlotImprovement = false, useROIExpansion = true, useAdAssignment = true,
 	           useTopicalityCut = false, useNewsSequence = false, useOpponentGroups = false, useNiche = false,
-	           useTrailerPlan = true, useExperience = false, useAudienceFlow = false, useHeadToHead = false },
+	           useTrailerPlan = false, useExperience = false, useAudienceFlow = false, useHeadToHead = false },
 	-- today's AI: BrainSpeed 4-6, threshold 19, noise 0.75-1.25
 	normal = { brainSpeed = {4, 6}, startTaskAtPriority = 19, priorityNoise = 0.25, planDays = 2, mistakeRate = 0,
 	           useSlotImprovement = true, useROIExpansion = true, useAdAssignment = true,
