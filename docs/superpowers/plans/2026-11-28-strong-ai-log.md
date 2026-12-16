@@ -764,7 +764,7 @@ Serien je 8 × 150 Tage, hard; „one" = 1 × Siegmodus gegen 3 × ohne (Sitz ro
 
 | Variante | Start Siegmodus | Siegmodus zuerst bei 100 % | Tag (Siegmodus) | Abendessen win / andere |
 |---|---|---|---|---|
-| w1: Start bei 5 Tagen Fixkosten + 1 Mio., Abendessen ×10 immer | Tag 84–131, größtes Sendernetz nie | 2/7 | 124, 126 | ≈ 33 / 37 |
+| w1: Start bei 5 Tagen Fixkosten + 1 Mio., Abendessen ×10 immer | Tag 84–131, größtes Sendernetz nie | 1/7 | 126 | ≈ 33 / 37 |
 | w2: Start 1 Tag + 0,5 Mio., ohne Abendessen-Bonus | Tag 10–22 | 4/8 | 78, 96, 96, 106 | 8–28 / 40–50 |
 | **w3 übernommen:** w2 + vormittags zuerst Abendessen, Reserve 1 Tag | Tag 10–22 | 4/6 | 72, 81, 99, 114 | 23–40 / 30–51 |
 | w4: w3 + abends Abendessen für den nächsten Tag | Tag 11–22 | 4/6 | 62, 77, 86, 106 | 26–43 / 29–49 |
