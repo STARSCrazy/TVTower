@@ -2,6 +2,8 @@
 <difficulties>
 	<!--1 = AI-controlled players always use the "normal" economy values; their difficulty then only sets the AI skill. 0 = AI players use the economy values of their difficulty-->
 	<aiUsesNormalEconomy value="1"/>
+	<!--1 = AI players play to win (Betty's love) once their basics are fine: money goes into presents, culture and productions. 0 = they play strong but do not race for the win-->
+	<aiPlayToWin value="0"/>
 	<!--engine balance for all players (not per difficulty); defaults in source/game.balance.bmx-->
 	<engineBalance>
 		<!--trailer: mod gain = whole market quote * factor * diminishing^(trailers before); audience effect = 0.5 * mod-->

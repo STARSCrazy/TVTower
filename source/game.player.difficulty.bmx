@@ -11,6 +11,8 @@ Type TPlayerDifficultyCollection Extends TGameObjectCollection
 	'AI-controlled players always use the "normal" economy (the menu
 	'difficulty then only sets the AI skill); read from the config
 	Field _aiUsesNormalEconomy:int = True {nosave}
+	'AI players race for the win (Betty) once their basics are fine
+	Field _aiPlayToWin:int = False {nosave}
 	Global _basePath:String = ""
 	Global _instance:TPlayerDifficultyCollection
 	'set by the player module (avoids a circular import): returns
@@ -47,6 +49,7 @@ Type TPlayerDifficultyCollection Extends TGameObjectCollection
 		Add(hard)
 
 		_aiUsesNormalEconomy = difficultyConfig.GetInt("aiUsesNormalEconomy", 1) <> 0
+		_aiPlayToWin = difficultyConfig.GetInt("aiPlayToWin", 0) <> 0
 		TGameBalance.Load(difficultyConfig.GetData("engineBalance"))
 
 		_initializedDefaults = True
@@ -146,6 +149,12 @@ Type TPlayerDifficultyCollection Extends TGameObjectCollection
 	Method GetAIUsesNormalEconomy:int()
 		if not _initializedDefaults then InitializeDefaults()
 		return _aiUsesNormalEconomy
+	End Method
+
+
+	Method GetAIPlayToWin:int()
+		if not _initializedDefaults then InitializeDefaults()
+		return _aiPlayToWin
 	End Method
 
 

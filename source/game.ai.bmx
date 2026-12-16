@@ -717,6 +717,16 @@ Type TLuaFunctions Extends TLuaFunctionsBase {_exposeToLua}
 	End Method
 
 
+	'whether this AI plays to win (Betty's love) once its basics are fine:
+	'the in-memory dev config "aiPlayToWin<playerID>" of the AI benchmark
+	'harness wins, else <aiPlayToWin> of config/gamesettings/default.xml
+	Method GetAIPlayToWin:Int()
+		Local forced:Int = GameRules.devConfig.GetInt("aiPlayToWin" + Self.ME, -1)
+		If forced >= 0 Then Return forced <> 0
+		Return GetPlayerDifficultyCollection().GetAIPlayToWin()
+	End Method
+
+
 	'play styles "Main/Secondary" forced for this AI by the AI benchmark
 	'harness (in-memory dev config "aiStyles<playerID>", see
 	'source/gameDebug/game.debug.aibench.bmx); "" in normal games
