@@ -1,6 +1,6 @@
 # Starke KI mit Schwierigkeit und Spielwegen — Design
 
-Stand: 2026-11-28, freigegeben von Manuel (Variante A, Partien 1–2 Monate).
+Stand: 2026-12-16, umgesetzt auf `feature/strong-ai` (Tasks 1–11), freigegeben von Manuel am 2026-11-28 (Variante A, Partien 1–2 Monate). Umsetzungsstand siehe Ende.
 Projekt 2 von 3. Projekt 1 (Classic-Modus) ist fertig auf `feature/classic-broadcast-mode`.
 
 ## Absicht
@@ -171,3 +171,27 @@ Nach jedem Schritt wird gemessen; ein Schritt, der die KI messbar schwächer mac
 - Namen der Module und Felder.
 - Wie viele Testpartien je Runde nötig sind, solange die Aussage statistisch trägt.
 - Ob der Spielweg einer KI irgendwo angezeigt wird (mindestens im KI-Log/Debug).
+
+## Umsetzungsstand / Abweichungen
+
+Stand 2026-12-16. Zahlen: `docs/superpowers/plans/2026-11-28-strong-ai-log.md`.
+
+**Erreicht**
+- Fair: Der Cheat ist raus. Ein Lua-Test prüft, dass die verbotenen Abfragen nicht mehr vorkommen.
+- KI-Spieler spielen immer mit der Wirtschaft „normal" (abschaltbar). Die KI-Stärke steht in einem eigenen gespeicherten Feld.
+- hard schlägt die heutige KI deutlich: +1,17 ± 0,34 Score, 16 von 19 Partien gewonnen (28 Tage).
+- Sechs Spielwege mit Haupt- und Neben-Weg, dazu Phasen. Betty-Aufgabe, gezielte Sabotage und Produktionsfokus sind eingebaut. Auf hard gewinnt jeder Weg Partien.
+- Spielwissen (Aktualität, News-Sequenz, Gegner je Zielgruppe, Nischen, Trailer, Erfahrung, Zuschauerfluss), nach Stufe zugeschaltet.
+- Classic-Modus und 24h-Modus laufen ohne Lua-Fehler, alte Spielstände laden.
+- Benchmark-Werkzeug im Repo (`tools/aibench`, Harness hinter `TVT_AI_BENCH`).
+
+**Abweichungen**
+- hard > normal > easy gilt nur für hard. normal und easy liegen im Rauschen voneinander, und easy schlägt die heutige KI knapp. Grund: easy nutzt auf Wunsch alle Spielfunktionen und ist nur durch langsames Denken und Fehler schwächer.
+- Tick-Zeit: etwa +0,5 ms je Spielminute gegenüber der heutigen KI. Manuel hat das als Abnahmekriterium gestrichen.
+- Kopf-an-Kopf-Planung ist gebaut, aber auf allen Stufen aus, weil sie Primetime kostete.
+- Zusätzlich auf Wunsch: Engine-Balance (Mehrfach-Flags, Genre-Trend folgt Ausstrahlungen, Trailer mit Wirkung) und stärker schwankende Genre-Beliebtheit.
+
+**Offen**
+- Seltene Ausfallstunden der neuen KI (in der letzten Serie 3 von 1680 Spieler-Tagen), Ursache unbekannt.
+- Seltene Hänger und Abstürze im KI-Thread (bekannte Signaturen, Engine-Seite).
+- easy schwächer machen, falls gewünscht (z. B. weniger Funktionen für easy).

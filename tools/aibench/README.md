@@ -103,7 +103,7 @@ ist nur eine Debug-Ausgabe, wird nicht exportiert und nicht verglichen.
 ## Serie starten
 
 ```powershell
-cd D:\Entwicklung\TVTower
+cd D:\Entwicklung\Games\TVTower
 pwsh tools/aibench/run_series.ps1 -Config tools/aibench/configs/ref-vs-ref.xml -Runs 20 -RotateSeats
 python tools/aibench/evaluate.py D:/AIPC/tvtower-aibench/ref-vs-ref/ref-vs-ref.csv
 ```
@@ -162,7 +162,7 @@ eingefroren außerhalb des Repos:
 
 ```bash
 mkdir -p /d/AIPC/tvtower-ai-reference
-cd /d/Entwicklung/TVTower && git archive a7808af8 res/ai | tar -x -C /d/AIPC/tvtower-ai-reference/
+cd /d/Entwicklung/Games/TVTower && git archive a7808af8 res/ai | tar -x -C /d/AIPC/tvtower-ai-reference/
 ```
 
 Bench-XML: `aiScript<N>` = `D:/AIPC/tvtower-ai-reference/res/ai/DefaultAIPlayer/DefaultAIPlayer.lua`

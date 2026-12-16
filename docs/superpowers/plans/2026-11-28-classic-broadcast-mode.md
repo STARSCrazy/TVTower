@@ -26,7 +26,7 @@
 
 ## Build und Test
 
-- Tests bauen: `cd D:\Entwicklung\TVTower && D:\Dev-Tools\BlitzMax\bin\bmk.exe makeapp -r -t console -a TVTowerTests.bmx`
+- Tests bauen: `cd D:\Entwicklung\Games\TVTower && D:\Dev-Tools\BlitzMax\bin\bmk.exe makeapp -r -t console -a TVTowerTests.bmx`
 - Tests laufen: `.\TVTowerTests.exe` – erwartet: Zusammenfassung ohne Failures/Errors.
 - Spiel bauen: `D:\Dev-Tools\BlitzMax\bin\bmk.exe makeapp -r -t gui -a TVTower.bmx`
 - Neue Testdatei `unittests/test_classicmode.bmx` wird in `unittests/test_testsuite.bmx` per `Include` eingehängt (Task 1).

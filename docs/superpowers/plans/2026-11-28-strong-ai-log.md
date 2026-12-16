@@ -717,3 +717,23 @@ Saboteur: profitImage 25 → 15, Genre-Vorlieben Action/Thriller/Krimi 1,1. Alle
 - 4 × hard, Siege je Hauptstil (20 Spiele): Growth 7, Producer 4, Specialist 3, Image 3, Saboteur 2 (vorher 1), Expander 1 (vorher 2).
 - 0 Lua-Fehler, 0 Ausfallstunden, 0 Pleiten, keine Abstürze/Hänger.
 - Offen: Expander knapp unter 2 Siegen (Rauschen möglich); easy liegt knapp über der Referenz (Plan: easy < ref).
+
+## 2026-12-16 – Task 11, Tuning-Runde 3 (Expander, easy) und Abnahme
+
+Änderungen (Serien r4, je 28 Tage, Bench-Exe vom 2026-12-01):
+- Expander: expansionDrive 10 → 8, profitImage 30 → 20. Grund aus r3: Expander hatte die meisten Schulden (362 000 Kredit), die niedrigste Primetime-Quote (0,214) und trotzdem nicht mehr Reichweite als die anderen.
+- easy: mistakeRate 0,25 → 0,35 – **zurückgenommen**, kein messbarer Effekt (easy −0,017, normal −0,125, beides im Rauschen).
+
+| Serie | Ergebnis | Kriterium |
+|---|---|---|
+| hard gegen Referenz (19 gültig) | +1,168 ± 0,339, signifikant, 16 Siege (r1 +1,056) | erfüllt (> 2 × KI-Halbbreite) |
+| hard/normal/easy/ref (20) | hard +0,679, easy −0,017, normal −0,125, ref −0,537 | hard vorn, normal ≥ ref erfüllt; normal > easy und easy < ref **nicht** |
+| 4 × hard, Siege je Hauptstil (18 gültig) | Producer 6, Image 4, Saboteur 3, Expander 2, Specialist 2, Growth 1 (nur 6 Partien) | fast erfüllt; Growth hatte in r3 7 Siege, Rauschen der Stilverteilung |
+| Klassik (5) | normal +0,750, hard +0,399, ref −0,574 | 0 Lua-Fehler, 0 Ausfallstunden der neuen KI |
+| Spielstände Tag 1/10/25 (je 3) | neue KI vor der Referenz außer hard ab Tag 10 (n = 3, KI ±0,8–1,7) | nicht aussagekräftig |
+
+- Lua-Fehler 0 in allen Serien. Hänger: 1 (vsref) und 2 (styles), Signaturen nicht neu untersucht.
+- Ausfallstunden der neuen KI: 3 Spieler-Tage in hne (6, 17, 4 h; 2 × normal, 1 × easy), keine Krise, Geld vorhanden. Gleiches Muster schon in r0 (4 Tage) und r2 (3 Tage), also nicht durch Runde 3. Ursache offen.
+- aiTickMs +0,48 ms gegenüber der Referenz (signifikant); laut Manuel kein Abnahmekriterium mehr.
+- hard > normal > easy: hard ist in jeder Serie klar vorn. normal und easy liegen seit Runde 1 im Rauschen voneinander (r1 normal vorn, r3 normal vorn, r4 easy vorn); easy schlägt die Referenz. Mit dem Wunsch „easy nutzt alle Spielfunktionen" (7c522aaa) reichen Denkpausen und Fehler allein nicht, um easy unter die Referenz zu drücken.
+- Tests: Lua 88/88 grün, gesamt 123 Tests, nur die 11 bekannten alten Fehler. GUI-Build OK.
