@@ -17,6 +17,7 @@
 '   aiName<N>      optional: label for the CSV ("script" column)
 '   aiSkill<N>     optional: easy/normal/hard (default normal)
 '   aiStyles<N>    optional: "Main/Secondary" forced play styles
+'   aiPlayToWin<N> optional: 1/0 overrides <aiPlayToWin> of the game settings
 '   seed           optional: engine random seed (0 = random)
 '   run            optional: run number for the CSV
 '   rotate         optional: seat rotation, player P gets seat ((P-1+rotate) mod 4)+1
@@ -87,6 +88,7 @@ Type TAIBench
 	Field names:String[4]
 	Field skills:String[4]
 	Field styles:String[4]
+	Field playToWin:Int[] = [-1, -1, -1, -1]
 
 	'cumulative counters per player
 	Field contractsDone:Int[4]
@@ -173,6 +175,7 @@ Type TAIBench
 			EndIf
 			skills[playerID-1] = config.GetString("aiSkill" + seat, "normal").ToLower()
 			styles[playerID-1] = config.GetString("aiStyles" + seat, "")
+			playToWin[playerID-1] = config.GetInt("aiPlayToWin" + seat, -1)
 		Next
 
 		Log("config ~q" + uri + "~q loaded: run=" + run + " rotate=" + rotate + " days=" + days + " speed=" + speed + " ups=" + ups + " mode=" + config.GetInt("broadcastMode", 0) + " cwd=~q" + CurrentDir() + "~q")
@@ -205,6 +208,11 @@ Type TAIBench
 				GameRules.devConfig.AddString("aiStyles" + playerID, styles[playerID-1])
 			Else
 				GameRules.devConfig.Remove("aiStyles" + playerID)
+			EndIf
+			If playToWin[playerID-1] >= 0
+				GameRules.devConfig.AddInt("aiPlayToWin" + playerID, playToWin[playerID-1])
+			Else
+				GameRules.devConfig.Remove("aiPlayToWin" + playerID)
 			EndIf
 		Next
 		GameRules.devConfig.AddBool("DEV_SYNC_AI_ON_TIME", config.GetInt("syncAI", 1) = 1)
@@ -536,7 +544,7 @@ Type TAIBench
 			Return
 		EndIf
 		If isNew
-			stream.WriteLine("run,day,player,script,skill,styles,money,credit,netWorth,primeShare,totalShare,image,reach,bettyLove,contractsDone,contractsFailed,outageHours,luaErrors,aiTickMs,bankruptcies,minutes,aiTicks,aiMaxQueue,penalties,adIncome,creditInterest,stations,crisisEntries,crisisHours,bettyPresents,bettySpend,sabotages,sabotageTargets,productions")
+			stream.WriteLine("run,day,player,script,skill,styles,money,credit,netWorth,primeShare,totalShare,image,reach,bettyLove,contractsDone,contractsFailed,outageHours,luaErrors,aiTickMs,bankruptcies,minutes,aiTicks,aiMaxQueue,penalties,adIncome,creditInterest,stations,crisisEntries,crisisHours,bettyPresents,bettySpend,sabotages,sabotageTargets,productions,winDay,bettyDinners")
 		EndIf
 
 		Local primeShare:Float[4]
@@ -565,11 +573,12 @@ Type TAIBench
 			EndIf
 			'long-term goals of the current AI: Betty presents (count, money),
 			'sabotage (count, "day:target" list) and started productions
-			Local goalFields:String[] = ["0", "0", "0", "-", "0"]
+			Local goalFields:String[] = ["0", "0", "0", "-", "0", "-", "0"]
 			If player.aiData
 				goalFields = [player.aiData.GetString("bettyPresents", "0"), player.aiData.GetString("bettySpend", "0"), ..
 				              player.aiData.GetString("sabotages", "0"), CsvText(player.aiData.GetString("sabotageTargets", "-")), ..
-				              player.aiData.GetString("productions", "0")]
+				              player.aiData.GetString("productions", "0"), ..
+				              player.aiData.GetString("winDay", "-"), player.aiData.GetString("bettyDinners", "0")]
 			EndIf
 
 			Local aiTickMs:Float = 0
@@ -592,7 +601,7 @@ Type TAIBench
 				String(totalFinance.expense_penalty), String(totalFinance.income_ads), ..
 				String(totalFinance.expense_creditInterest), String(GetStationMap(playerID).GetStationCount()), ..
 				crisisEntries, crisisHours, ..
-				goalFields[0], goalFields[1], goalFields[2], goalFields[3], goalFields[4] ..
+				goalFields[0], goalFields[1], goalFields[2], goalFields[3], goalFields[4], goalFields[5], goalFields[6] ..
 			]
 			stream.WriteLine(",".Join(fields))
 		Next
