@@ -397,6 +397,10 @@ AIEvaluate.BETTY_VALUE_PER_POINT = 0.1
 AIEvaluate.BETTY_VALUE_PER_POSITIVE_POINT = 0.01
 AIEvaluate.BETTY_FACTOR_MIN = -0.7
 AIEvaluate.BETTY_FACTOR_MAX = 0.5
+-- bounds while playing to win (phase "win"): culture may be worth much
+-- more than its ad money, erotic/trash/infomercials much less
+AIEvaluate.WIN_BETTY_FACTOR_MIN = -1.5
+AIEvaluate.WIN_BETTY_FACTOR_MAX = 1.5
 -- money kept after a licence purchase: this share of a day's fixed costs
 -- (they are paid at midnight; BudgetManager keeps the hour-based part) ...
 -- Benches: 2 days blocked nearly every purchase after day 10 (fixed costs
@@ -743,6 +747,10 @@ function AIEvaluate.BettyFactor(points, hour, personality, phase, bettyRatio)
 	-- instead of all hitting the bound (a step function before)
 	local bound = AIEvaluate.BETTY_FACTOR_MAX
 	if factor < 0 then bound = -AIEvaluate.BETTY_FACTOR_MIN end
+	if phase == "win" then
+		bound = AIEvaluate.WIN_BETTY_FACTOR_MAX
+		if factor < 0 then bound = -AIEvaluate.WIN_BETTY_FACTOR_MIN end
+	end
 	if bound <= 0 then return 0 end
 	local e = math.exp(math.max(-40, math.min(40, 2 * factor / bound)))
 	return bound * (e - 1) / (e + 1)
@@ -1186,7 +1194,7 @@ AIEvaluate.CREDIT_OPERATING_RESERVE = 400000
 AIEvaluate.CREDIT_STEP = 10000
 -- days a station purchase is rated for by phase: early stations pay
 -- longer (and before opponents share the area)
-AIEvaluate.STATION_DAYS = { early = 35, mid = 28, late = 21 }
+AIEvaluate.STATION_DAYS = { early = 35, mid = 28, late = 21, win = 21 }
 
 
 -- credit to take now (0 = none): only to pay planned purchases with a
@@ -1281,6 +1289,8 @@ function AIEvaluate.NewsValue(env, news, hour, personality)
 	local interest = 0.6 + 0.08 * ((personality and personality.news) or 5)
 	local value = audience * (env.moneyPerViewer or 0) * AIEvaluate.NEWS_VALUE_SHARE * news.GetQuality() * news.GetTopicality() * interest
 	if env.cultureAward and env.cultureGenre ~= nil and news.GetGenre() == env.cultureGenre then value = value * (1 + 2 * (env.awardInterest or 1)) end
+	-- culture news raise Betty's love: worth more while playing to win
+	if env.winMode and env.cultureGenre ~= nil and news.GetGenre() == env.cultureGenre then value = value * (1 + AIEvaluate.WIN_CULTURE_NEWS) end
 	return value
 end
 
@@ -1654,11 +1664,17 @@ function AIEvaluate.PresentWorth(env, present, money, image, phase)
 	if present == nil or present.price == nil or present.price < 0 then return -1 end
 	local refused = -present.price - 1
 	if env.crisis then return refused end
-	local reserve = AIEvaluate.PRESENT_RESERVE_DAYS * math.max(0, env.fixedCosts or 0)
+	local reserveDays = AIEvaluate.PRESENT_RESERVE_DAYS
+	if phase == "win" then reserveDays = AIEvaluate.WIN_PRESENT_RESERVE_DAYS end
+	local reserve = reserveDays * math.max(0, env.fixedCosts or 0)
 	if (money or 0) - present.price < reserve then return refused end
 
 	local gain = AIEvaluate.PresentLoveGain(env, present.index)
-	gain = math.min(gain, AIEvaluate.LoveLimit(image) - (env.love or 0))
+	-- the image cap is an assumption (switched off in the engine); playing
+	-- to win, the AI goes for the love regardless
+	local limit = AIEvaluate.LoveLimit(image)
+	if phase == "win" then limit = AIEvaluate.LOVE_MAXIMUM end
+	gain = math.min(gain, limit - (env.love or 0))
 	if gain <= 0 then return refused end
 
 	local value = gain * (1 + AIEvaluate.LOVE_RIVAL_SHARE) * AIEvaluate.MONEY_PER_LOVE * AIEvaluate.BettyMoneyRatio(env.personality, phase)
@@ -1673,6 +1689,49 @@ function AIEvaluate.AwardInterest(personality, phase)
 	if personality == nil or AIProfile == nil then return 1 end
 	local ratio = AIProfile.PhaseWeight(personality, phase, "image") / math.max(0.1, AIProfile.PhaseWeight(personality, phase, "money"))
 	return math.max(0.5, math.min(2, ratio))
+end
+
+
+-- ===== PLAY TO WIN =====
+--
+-- Optional (config <aiPlayToWin>, TVT.GetAIPlayToWin): normally the AI is
+-- a strong opponent but does not race for the win. Playing to win, it
+-- switches to the phase "win" (AIProfile.PHASE_WEIGHTS.win) once its
+-- basics are fine and leaves it again when they are not.
+
+-- money minus credit needed to start playing to win: these days of fixed
+-- costs plus a minimum. Bench: 5 days + 1 M started only around day 85
+-- (fixed costs reach 3 M a day by day 40), the biggest station network
+-- never; presents keep their own reserve (PRESENT_RESERVE_DAYS)
+AIEvaluate.WIN_RESERVE_DAYS = 1
+AIEvaluate.WIN_MIN_NET_MONEY = 500000
+-- share of that needed to stay in the win phase (no flipping every hour)
+AIEvaluate.WIN_STAY_SHARE = 0.5
+-- playing to win, the dinner of the day comes first until this hour
+-- (TaskBetty.BestPresent, env.dinnerFirst): every own dinner raises all
+-- later ones (and lowers the rivals), Betty takes one a day for all
+-- channels. Bench: without it the win AI carried expensive presents and
+-- gave 8-28 dinners in 150 days, the others 40-50; late dinners
+-- (10 x 1.1^45 = 700 love) then overtook it. Dinner first all day long
+-- (x10 value) blocked all other presents.
+AIEvaluate.WIN_DINNER_HOUR = 12
+-- days of fixed costs left after a present while playing to win
+AIEvaluate.WIN_PRESENT_RESERVE_DAYS = 1
+-- extra weight of culture news (Betty points) while playing to win
+AIEvaluate.WIN_CULTURE_NEWS = 2
+-- extra attractivity of culture scripts while playing to win
+AIEvaluate.WIN_CULTURE_SCRIPT = 1.5
+
+
+-- whether to play to win now. env: playToWin (switch), active (already in
+-- the win phase), crisis, basePhase (phase by day and state), money,
+-- credit, fixedCosts (daily)
+function AIEvaluate.WinReady(env)
+	if env == nil or not env.playToWin or env.crisis then return false end
+	if env.basePhase == nil or env.basePhase == "early" then return false end
+	local needed = AIEvaluate.WIN_RESERVE_DAYS * math.max(0, env.fixedCosts or 0) + AIEvaluate.WIN_MIN_NET_MONEY
+	if env.active then needed = needed * AIEvaluate.WIN_STAY_SHARE end
+	return (env.money or 0) - (env.credit or 0) >= needed
 end
 
 

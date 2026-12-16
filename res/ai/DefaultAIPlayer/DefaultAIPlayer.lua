@@ -134,7 +134,8 @@ function DefaultAIPlayer:initParameters()
 	self.image = TVT:GetImage(TVT.ME)
 
 	self:initProfile()
-	self.phase = AIProfile.AdvancePhase(self.phase, self.gameDay, self.money, self.coverage)
+	self:AdvanceBasePhase(self.gameDay)
+	self:UpdateWinMode()
 
 	--for checking that the same parameters are still used after loading a saved game
 	self:LogInfo("AI profile: " .. AIProfile.Describe(self) .. " | phase=" .. self.phase)
@@ -168,6 +169,49 @@ function DefaultAIPlayer:UpdateCrisis()
 		local enter, exit = AIEvaluate.CrisisLevels(finance.fixedCosts, self.Personality)
 		self:LogInfo(string.format("CRISIS %s #%d: day %d %02d:00 money=%d credit=%d creditAvailable=%d fixedCosts=%d enter<%d exit>=%d",
 			change, state.entries, self.gameDay or 0, self.hour or 0, finance.money, finance.credit, finance.creditAvailable, finance.fixedCosts, enter, exit))
+	end
+end
+
+
+-- the phase by day and state (self.basePhase, only moves forward); the
+-- current phase self.phase is that one or "win" (UpdateWinMode). Old
+-- savegames have no basePhase yet.
+function DefaultAIPlayer:AdvanceBasePhase(day)
+	local base = self.basePhase or self.phase
+	if base == "win" then base = "late" end
+	local phase = AIProfile.AdvancePhase(base, day, self.money, self.coverage)
+	if phase ~= self.basePhase and self.basePhase ~= nil then
+		self:LogInfo("AI phase: " .. tostring(self.basePhase) .. " -> " .. phase .. " (day " .. tostring(day) .. ")")
+	end
+	self.basePhase = phase
+	if self.phase ~= "win" then self.phase = phase end
+	return phase
+end
+
+
+-- hourly: plays to win (phase "win") if the switch is on and the basics
+-- are fine (AIEvaluate.WinReady), else the phase by day and state
+function DefaultAIPlayer:UpdateWinMode()
+	self.playToWin = TVT.GetAIPlayToWin ~= nil and TVT.GetAIPlayToWin() == 1
+	if self.basePhase == nil then self:AdvanceBasePhase(self.gameDay) end
+	local ready = self.playToWin and AIEvaluate.WinReady({
+		playToWin = true,
+		active = self.phase == "win",
+		crisis = AIEvaluate.InCrisis(self),
+		basePhase = self.basePhase,
+		money = TVT:GetMoney(),
+		credit = MY.GetCredit(-1),
+		fixedCosts = (self.Budget and self.Budget.CurrentFixedCosts) or 0
+	})
+	local phase = self.basePhase
+	if ready then phase = "win" end
+	if phase ~= self.phase then
+		self:LogInfo("AI phase: " .. tostring(self.phase) .. " -> " .. phase .. " (play to win, day " .. tostring(self.gameDay) .. ")")
+		self.phase = phase
+	end
+	if ready and self.winDay == nil then
+		self.winDay = self.gameDay
+		MY.SetAIStringData("winDay", tostring(self.winDay))
 	end
 end
 
@@ -1167,6 +1211,7 @@ function OnMinute(number)
 			player.gameDay = TVT:GetDaysRun() + 1
 		end
 		player:UpdateCrisis()
+		player:UpdateWinMode()
 	end
 
 	if minute == 6 then

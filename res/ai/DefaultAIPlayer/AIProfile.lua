@@ -262,7 +262,10 @@ AIProfile.PHASES = {"early", "mid", "late"}
 AIProfile.PHASE_WEIGHTS = {
 	early = { money = 1.4, reach = 1.3, programme = 1.0, betty = 0.6, image = 0.8, production = 0.5 },
 	mid   = { money = 1.0, reach = 1.1, programme = 1.3, betty = 0.9, image = 1.0, production = 0.9 },
-	late  = { money = 0.8, reach = 0.9, programme = 1.1, betty = 1.5, image = 1.3, production = 1.3 }
+	late  = { money = 0.8, reach = 0.9, programme = 1.1, betty = 1.5, image = 1.3, production = 1.3 },
+	-- play to win (AIEvaluate.WinReady): the basics are fine, money goes
+	-- into Betty's love - presents, culture, productions
+	win   = { money = 0.5, reach = 0.8, programme = 1.1, betty = 3.0, image = 1.5, production = 1.5 }
 }
 
 

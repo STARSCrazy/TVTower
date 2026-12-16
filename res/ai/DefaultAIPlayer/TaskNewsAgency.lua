@@ -351,7 +351,8 @@ function JobNewsAgencyAbonnements:Tick()
 
 	local player = getPlayer()
 	--TODO raise on day before award?; randomize
-	if player.currentAwardType == TVT.Constants.AwardType.CULTURE then
+	-- culture news for the culture award and for Betty when playing to win
+	if player.currentAwardType == TVT.Constants.AwardType.CULTURE or player.phase == "win" then
 		if newSubscriptionLevels[TVT.Constants.NewsGenre.CULTURE] == 0 then
 			newSubscriptionLevels[TVT.Constants.NewsGenre.CULTURE] = 1
 		end
@@ -538,6 +539,7 @@ function JobNewsAgency.GetNewsEnv(cultureAward)
 		me = TVT.ME,
 		moneyPerViewer = moneyPerViewer,
 		cultureAward = cultureAward,
+		winMode = player.phase == "win",
 		awardInterest = AIEvaluate.AwardInterest(player.Personality, player.phase),
 		cultureGenre = TVT.Constants.NewsGenre.CULTURE,
 		newsAudience = function(hour)

@@ -277,6 +277,8 @@ function JobBuyScript:getAttractivity(script)
 		if genre == TVT.Constants.ProgrammeGenre.Horror then attractivity = attractivity * 0.75 end
 		-- genre weights and the producer's focus (shows, series, movies)
 		attractivity = attractivity * AIEvaluate.ScriptFocusFactor(getPlayer().Personality, genre, script:IsSeries() == 1)
+		-- culture raises Betty's love: preferred when playing to win
+		if getPlayer().phase == "win" and script:IsCulture() > 0 then attractivity = attractivity * AIEvaluate.WIN_CULTURE_SCRIPT end
 		--if script:IsAlwaysLive() > 0 then attractivity = attractivity * 1.25 end
 		return attractivity
 	end

@@ -755,3 +755,23 @@ e3 erfüllt hard > normal > easy und easy < ref. Ausfallstunden easy: 33 in 532 
 - Erster Spieler bei 10 000 an Tag 113, 114, 115, 132, 132 (Mittel ≈ 121, rund 4 Monate).
 - Bester Wert an Tag 28: 760–2310, an Tag 56: 2650–5170.
 - Geschenke: der spätere Sieger gab bis Tag 135 rund 30 Geschenke für zusammen ≈ 190 000 – bei 20–75 Mio. Geld auf dem Konto ab Tag 60.
+
+## 2026-12-16 – Siegmodus (Schalter `aiPlayToWin`, Wunsch Manuel)
+
+Schalter in `config/gamesettings/default.xml` (`<aiPlayToWin value="0"/>`, Standard aus), kombinierbar mit jeder Stufe; Lua `TVT.GetAIPlayToWin()`, Bench `aiPlayToWin<N>`. Mit Schalter wechselt die KI in die Phase „win", sobald die Grundlagen stimmen (nicht early, keine Krise, Geld − Kredit ≥ 1 Tag Fixkosten + 0,5 Mio.; bleibt bis zur Hälfte davon). Phase „win": Betty-Gewicht 3, Geld 0,5; Kultur in Sendungen (BettyFactor bis ±1,5), Kultur-News ×3, Kultur-Drehbücher ×1,5; Geschenke ohne Image-Grenze, Reserve 1 statt 2 Tage Fixkosten; vormittags zuerst das Abendessen des Tages. Neue CSV-Spalten `winDay`, `bettyDinners`.
+
+Serien je 8 × 150 Tage, hard; „one" = 1 × Siegmodus gegen 3 × ohne (Sitz rotiert):
+
+| Variante | Start Siegmodus | Siegmodus zuerst bei 100 % | Tag (Siegmodus) | Abendessen win / andere |
+|---|---|---|---|---|
+| w1: Start bei 5 Tagen Fixkosten + 1 Mio., Abendessen ×10 immer | Tag 84–131, größtes Sendernetz nie | 2/7 | 124, 126 | ≈ 33 / 37 |
+| w2: Start 1 Tag + 0,5 Mio., ohne Abendessen-Bonus | Tag 10–22 | 4/8 | 78, 96, 96, 106 | 8–28 / 40–50 |
+| **w3 übernommen:** w2 + vormittags zuerst Abendessen, Reserve 1 Tag | Tag 10–22 | 4/6 | 72, 81, 99, 114 | 23–40 / 30–51 |
+| w4: w3 + abends Abendessen für den nächsten Tag | Tag 11–22 | 4/6 | 62, 77, 86, 106 | 26–43 / 29–49 |
+
+- Ohne Siegmodus ist der erste Spieler meist an Tag 110–135 bei 100 %. Der Siegmodus führt an Tag 60 deutlich (≈ 5 000–9 700 gegen 1 000–4 700) durch teure Geschenke (1,3–2,2 Mio.), danach holen die anderen über die Abendessen-Kette auf (jedes eigene +10 %, spät ≈ 700 Punkte, senkt zugleich die Liebe der anderen; nur eines pro Tag für alle Sender).
+- w1: Abendessen ×10 immer blockierte alle anderen Geschenke (nur eins tragbar, Betty lehnt das zweite Abendessen des Tages ab).
+- w4 brachte nicht mehr Abendessen (Mittel 33 gegen 32) → zurückgenommen.
+- Kontrolle Schalter aus (w1-hne, 19 × 28): hard +0,561, normal +0,299, easy −0,350, ref −0,510 – wie e3.
+- Abstürze/Hänger in 150-Tage-Partien 1–2 von 8 je Serie, auch ohne Siegmodus (betty-long, w1-hne). Einmal Lua-Fehler `TaskMovieDistributor.lua:920` (`isAvailable` nil), alt, nicht angefasst.
+- Tests: Lua 98/98, gesamt nur die 11 bekannten Fehler.

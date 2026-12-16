@@ -25,6 +25,8 @@ _G["TaskBetty"] = class(AITask, function(c)
 	-- day Betty rejected the present (dinner once a day for all channels,
 	-- novel once a day per channel): try again tomorrow
 	c.rejectedDay = -1
+	-- day of the last own dinner (playing to win: the dinner comes first)
+	c.dinnerDay = -1
 	-- for the benchmark
 	c.presentsGiven = 0
 	c.presentSpend = 0
@@ -67,11 +69,15 @@ function TaskBetty:GetNextJobInTargetRoom()
 end
 
 
--- low in the early phase (money and reach first), higher late
+-- low in the early phase (money and reach first; not when playing to
+-- win: the dinner chain should start early), higher late and when winning
+TaskBetty.WIN_PRIORITY_MAX = 3
 function TaskBetty:getStrategicPriority()
 	local player = getPlayer()
-	if player.phase == "early" then return 0.3 end
-	return math.min(2, AIProfile.PhaseWeight(player.Personality, player.phase, "betty"))
+	if player.phase == "early" and not player.playToWin then return 0.3 end
+	local cap = 2
+	if player.phase == "win" then cap = TaskBetty.WIN_PRIORITY_MAX end
+	return math.min(cap, AIProfile.PhaseWeight(player.Personality, player.phase, "betty"))
 end
 
 
@@ -98,15 +104,35 @@ function TaskBetty:GetPresentEnv()
 		fixedCosts = (player.Budget and player.Budget.CurrentFixedCosts) or 0,
 		personality = player.Personality,
 		crisis = AIEvaluate.InCrisis(player),
+		playToWin = player.playToWin == true,
+		dinnerFirst = TaskBetty.DinnerFirst(player.phase, player.hour or 0, self.dinnerDay == TVT.GetDay()),
 		givenCount = function(index) return math.max(0, TVT.be_getPresentGivenCount(index)) end,
 		ownGivenCount = function(index) return counts[index] or 0 end
 	}
 end
 
 
+-- playing to win, the dinner of the day comes first: in the morning if
+-- none was given today (bench: also buying it in the evening for the
+-- next day, carried over midnight, gave no more dinners)
+function TaskBetty.DinnerFirst(phase, hour, givenToday)
+	return phase == "win" and hour < AIEvaluate.WIN_DINNER_HOUR and not givenToday
+end
+
+
 -- the present worth most now (index, worth); -1 if none is worth it
 function TaskBetty.BestPresent(env, presentCount, priceOf, money, image, phase)
 	local best, bestWorth = -1, 0
+	-- playing to win: the dinner of the day first (if worth it at all)
+	if env.dinnerFirst then
+		for index = 0, presentCount - 1 do
+			local known = AIEvaluate.PRESENT_KNOWLEDGE[index]
+			if known ~= nil and known.own then
+				local worth = AIEvaluate.PresentWorth(env, { index = index, price = priceOf(index) }, money, image, phase)
+				if worth > 0 then return index, worth end
+			end
+		end
+	end
 	for index = 0, presentCount - 1 do
 		local worth = AIEvaluate.PresentWorth(env, { index = index, price = priceOf(index) }, money, image, phase)
 		if worth > bestWorth then
@@ -141,6 +167,11 @@ function TaskBetty:CountGiven(index)
 	end
 	self.presentsGiven = (self.presentsGiven or 0) + 1
 	MY.SetAIStringData("bettyPresents", tostring(self.presentsGiven))
+	if known ~= nil and known.own then
+		self.dinnerDay = TVT.GetDay()
+		self.dinnersGiven = (self.dinnersGiven or 0) + 1
+		MY.SetAIStringData("bettyDinners", tostring(self.dinnersGiven))
+	end
 end
 -- <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
 

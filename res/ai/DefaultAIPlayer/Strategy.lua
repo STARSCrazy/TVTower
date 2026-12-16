@@ -29,6 +29,10 @@ end
 -- forward by day and state at the start of each (work)day
 function AIStrategy:UpdatePhase(playerAI)
 	local day = TVT:GetDaysRun() + 1
+	if playerAI.AdvanceBasePhase ~= nil then
+		playerAI:AdvanceBasePhase(day)
+		return playerAI.phase
+	end
 	local phase = AIProfile.AdvancePhase(playerAI.phase, day, playerAI.money, playerAI.coverage)
 	if phase ~= playerAI.phase then
 		playerAI:LogInfo("AI phase: " .. tostring(playerAI.phase) .. " -> " .. phase .. " (day " .. day .. ")")
