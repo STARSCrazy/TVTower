@@ -45,8 +45,9 @@
 '                  (programme/ad on air, audience, contracts so far)
 '   debugCrash     tests only: crash (access violation in DebugCrashHere) at
 '                  02:00 of this day
-'   debugHang      tests only: "main:<day>" or "ai:<day>" - hang the main
-'                  loop or the next AI event at 02:00 of this day
+'   debugHang      tests only: "main:<day>", "ai:<day>" or "ailoop:<day>" -
+'                  hang the main loop, the next AI event or the next AI
+'                  update thread loop with events queued, at 02:00 of this day
 '
 'Rows are written at 02:00 of each day for the game day that just ended
 '(after the classic mode deadline and the midnight accounting).
@@ -489,7 +490,11 @@ Type TAIBench
 		Local hang:String[] = config.GetString("debugHang", "").Split(":")
 		If hang.length = 2 And Int(hang[1]) = day
 			Log("debugHang: hanging " + hang[0])
-			If hang[0] = "ai" Then TVTCrash_Debug(3) Else TVTCrash_Debug(2)
+			Select hang[0]
+				Case "ai"     TVTCrash_Debug(3)
+				Case "ailoop" TVTCrash_Debug(4)
+				Default       TVTCrash_Debug(2)
+			End Select
 		EndIf
 	End Method
 

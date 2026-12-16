@@ -59,6 +59,21 @@ static lua_State* volatile tvt_ai_lua[TVT_MAX_AI];
 static volatile DWORD tvt_ai_thread[TVT_MAX_AI];
 static __thread int tvt_current_ai = 0;
 
+/* per AI update thread (TAiBase.UpdateThread, every loop): last loop tick,
+   thread, event queue length, next event id, flags (1 active, 2 started) */
+static volatile DWORD tvt_ai_loop_beat[TVT_MAX_AI];
+static volatile LONG tvt_ai_loop_set[TVT_MAX_AI];
+static volatile DWORD tvt_ai_loop_thread[TVT_MAX_AI];
+static volatile LONG tvt_ai_queue[TVT_MAX_AI];
+static volatile LONG tvt_ai_next[TVT_MAX_AI];
+static volatile LONG tvt_ai_flags[TVT_MAX_AI];
+static volatile LONG tvt_ai_loop_stall = 0;
+/* the main loop waiting for an AI's queue (DEV_SYNC_AI_ON_TIME): player
+   (0 = not waiting), since, its queue length seen by the main loop */
+static volatile LONG tvt_wait_ai = 0;
+static volatile DWORD tvt_wait_start = 0;
+static volatile LONG tvt_wait_queue = 0;
+
 static volatile DWORD tvt_main_beat = 0;
 static volatile LONG tvt_main_beat_set = 0;
 static DWORD tvt_main_thread = 0;
@@ -229,6 +244,15 @@ static void tvt_write_ai_states(FILE* out, DWORD now) {
 		} else {
 			fprintf(out, "AI player %d: idle\n", i + 1);
 		}
+		if (tvt_ai_loop_set[i]) {
+			fprintf(out, "  update thread %lu: last loop %ld ms ago, queue %ld (next event %ld), active %ld, started %ld\n",
+				(unsigned long)tvt_ai_loop_thread[i], tvt_age(now, tvt_ai_loop_beat[i]) > 0 ? tvt_age(now, tvt_ai_loop_beat[i]) : 0, tvt_ai_queue[i], tvt_ai_next[i],
+				tvt_ai_flags[i] & 1, (tvt_ai_flags[i] >> 1) & 1);
+		}
+	}
+	if (tvt_wait_ai) {
+		fprintf(out, "main loop waits for the event queue of AI player %ld since %ld ms (queue %ld, DEV_SYNC_AI_ON_TIME)\n",
+			tvt_wait_ai, tvt_age(now, tvt_wait_start), tvt_wait_queue);
 	}
 }
 
@@ -296,7 +320,6 @@ static void tvt_lua_hook(lua_State* L, lua_Debug* ar) {
 
 static void tvt_report_hang(const char* what, int ai) {
 	if (InterlockedExchange(&tvt_reporting, 1)) return;
-	DWORD now = GetTickCount();
 	int i;
 
 	/* ask hung Lua states where they are (only answers if Lua code runs) */
@@ -304,6 +327,7 @@ static void tvt_report_hang(const char* what, int ai) {
 		if (tvt_ai_busy[i] && tvt_ai_lua[i]) lua_sethook(tvt_ai_lua[i], tvt_lua_hook, LUA_MASKCOUNT, 1);
 	}
 	Sleep(500);
+	DWORD now = GetTickCount();
 
 	char stamp[32], path[MAX_PATH + 64];
 	tvt_stamp(stamp, sizeof(stamp));
@@ -323,6 +347,18 @@ static void tvt_report_hang(const char* what, int ai) {
 			if (!ai && tvt_ai_busy[i] && tvt_age(now, tvt_ai_start[i]) > 5000)
 				fprintf(out, "probable cause: AI player %d busy in one event for %ld ms\n", i + 1, tvt_age(now, tvt_ai_start[i]));
 		}
+		/* the main loop waits for a queue that is not worked off */
+		if (!ai && tvt_wait_ai >= 1 && tvt_wait_ai <= TVT_MAX_AI && tvt_age(now, tvt_wait_start) > 5000) {
+			int w = tvt_wait_ai - 1;
+			if (!tvt_ai_loop_set[w])
+				fprintf(out, "probable cause: AI player %d has no update thread loop (thread never ran or not started)\n", w + 1);
+			else if (tvt_age(now, tvt_ai_loop_beat[w]) > 5000)
+				fprintf(out, "probable cause: update thread of AI player %d stopped looping %ld ms ago%s\n", w + 1,
+					tvt_age(now, tvt_ai_loop_beat[w]), tvt_ai_busy[w] ? " (inside an event)" : " (outside an event: thread ended, or blocked, see its stack)");
+			else
+				fprintf(out, "probable cause: update thread of AI player %d loops but does not take its %ld events (active %ld, started %ld)\n",
+					w + 1, tvt_ai_queue[w], tvt_ai_flags[w] & 1, (tvt_ai_flags[w] >> 1) & 1);
+		}
 		fprintf(out, "game: %s\n", tvt_context);
 		tvt_write_ai_states(out, now);
 		fprintf(out, "(\"Lua at\" is only known when the AI hangs inside Lua code)\n");
@@ -331,10 +367,18 @@ static void tvt_report_hang(const char* what, int ai) {
 		if (tvt_main_thread) tvt_write_thread_stack(out, "of the main thread", tvt_main_thread);
 		for (i = 0; i < TVT_MAX_AI; i++) {
 			char title[64];
-			if (!tvt_ai_busy[i]) continue;
-			_snprintf(title, sizeof(title), "of AI player %d", i + 1);
-			title[sizeof(title) - 1] = 0;
-			tvt_write_thread_stack(out, title, tvt_ai_thread[i]);
+			if (tvt_ai_busy[i]) {
+				_snprintf(title, sizeof(title), "of AI player %d", i + 1);
+				title[sizeof(title) - 1] = 0;
+				tvt_write_thread_stack(out, title, tvt_ai_thread[i]);
+			}
+			/* the update thread too when it is not the busy one (stalled
+			   outside an event, e.g. waiting for a mutex) */
+			if (tvt_ai_loop_set[i] && !(tvt_ai_busy[i] && tvt_ai_thread[i] == tvt_ai_loop_thread[i])) {
+				_snprintf(title, sizeof(title), "of the update thread of AI player %d", i + 1);
+				title[sizeof(title) - 1] = 0;
+				tvt_write_thread_stack(out, title, tvt_ai_loop_thread[i]);
+			}
 		}
 		tvt_write_log_tail(out, 50);
 		fclose(out);
@@ -407,6 +451,26 @@ void tvt_crash_ai_leave(int playerID) {
 }
 
 
+void tvt_crash_ai_loop(int playerID, int queue, int nextEvent, int flags) {
+	if (playerID < 1 || playerID > TVT_MAX_AI) return;
+	int i = playerID - 1;
+	tvt_ai_loop_thread[i] = GetCurrentThreadId();
+	tvt_ai_queue[i] = queue;
+	tvt_ai_next[i] = nextEvent;
+	tvt_ai_flags[i] = flags;
+	tvt_ai_loop_beat[i] = GetTickCount();
+	InterlockedExchange(&tvt_ai_loop_set[i], 1);
+	if (tvt_ai_loop_stall && queue > 0 && InterlockedCompareExchange(&tvt_ai_loop_stall, 0, 1) == 1) { for (;;) Sleep(100); }
+}
+
+
+void tvt_crash_main_waits(int playerID, int queue) {
+	if (playerID != tvt_wait_ai) tvt_wait_start = GetTickCount();
+	tvt_wait_queue = queue;
+	InterlockedExchange(&tvt_wait_ai, playerID);
+}
+
+
 void tvt_crash_start_watchdog(int seconds) {
 	static volatile LONG started = 0;
 	tvt_watchdog_seconds = seconds;
@@ -421,11 +485,13 @@ void tvt_crash_set_quiet(int quiet) {
 }
 
 
-/* bench tests only: 1 = crash now, 2 = hang the main loop, 3 = hang the next AI event */
+/* bench tests only: 1 = crash now, 2 = hang the main loop, 3 = hang the
+   next AI event, 4 = stall the next AI update loop that has a queue */
 void tvt_crash_debug(int what) {
 	if (what == 1) { volatile int* p = NULL; *p = 42; }
 	if (what == 2) tvt_debug_hang = 1;
 	if (what == 3) tvt_debug_hang = 2;
+	if (what == 4) InterlockedExchange(&tvt_ai_loop_stall, 1);
 }
 
 #else
@@ -435,6 +501,8 @@ void tvt_crash_set_context(void* text) {}
 void tvt_crash_main_beat(void) {}
 void tvt_crash_ai_enter(int playerID, int eventID, void* luaState) {}
 void tvt_crash_ai_leave(int playerID) {}
+void tvt_crash_ai_loop(int playerID, int queue, int nextEvent, int flags) {}
+void tvt_crash_main_waits(int playerID, int queue) {}
 void tvt_crash_start_watchdog(int seconds) {}
 void tvt_crash_debug(int what) {}
 void tvt_crash_set_quiet(int quiet) {}

@@ -427,6 +427,11 @@ endrem
 		local aiBase:TAiBase = TAiBase(data)
 
 		Repeat
+			'hang reports: this thread still loops (queue, active, started)
+			Local flags:Int = 0
+			If aiBase.IsActive() Then flags :| 1
+			If aiBase.started Then flags :| 2
+			TVTCrash_AILoop(aiBase.playerID, aiBase.GetNextEventCount(), aiBase.nextEventID, flags)
 			aiBase.Update()
 			'wait up to 5 ms
 			If Not aiBase.IsActive() 

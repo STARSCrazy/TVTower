@@ -206,6 +206,10 @@ Werte beim Laden aus ihrer eigenen XML neu.
   KI in einem Ereignis steckt. Hängt eines länger, entstehen `hang-….dmp/.txt`
   (was hängt, Spielzeit, KI-Zustände, bei einer KI in Lua-Code die Lua-Stelle
   mit Datei, Zeile und Funktion) und das Spiel endet mit Exit-Code 0x48414E47.
+  Dazu je KI der Update-Thread (letzter Schleifendurchlauf, Warteschlange,
+  nächstes Ereignis, aktiv/gestartet, sein Stack) und, ob die Hauptschleife
+  auf die Warteschlange einer KI wartet (`DEV_SYNC_AI_ON_TIME`, seit wann);
+  daraus eine Zeile `probable cause`. Test: `debugHang` `ailoop:<Tag>`.
   Im normalen Spiel aus, weil lange Ladezeiten ihn auslösen würden. Von Hand
   einschalten: Umgebungsvariable `TVT_HANG_WATCHDOG=<Sekunden>` vor dem Start
   setzen (großzügig wählen, z. B. 300).

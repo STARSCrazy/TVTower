@@ -12,6 +12,10 @@ Extern
 	'an AI starts/ends handling one event (thread of that AI)
 	Function TVTCrash_AIEnter(playerID:Int, eventID:Int, luaState:Byte Ptr) = "void tvt_crash_ai_enter(int, int, void*)"
 	Function TVTCrash_AILeave(playerID:Int) = "void tvt_crash_ai_leave(int)"
+	'every loop of an AI update thread: queue length, next event, flags (1 active, 2 started)
+	Function TVTCrash_AILoop(playerID:Int, queue:Int, nextEvent:Int, flags:Int) = "void tvt_crash_ai_loop(int, int, int, int)"
+	'the main loop waits for an AI's event queue (playerID 0: no longer)
+	Function TVTCrash_MainWaits(playerID:Int, queue:Int) = "void tvt_crash_main_waits(int, int)"
 	'start the hang watchdog: report and exit when a heartbeat stalls longer
 	Function TVTCrash_StartWatchdog(seconds:Int) = "void tvt_crash_start_watchdog(int)"
 	'1 = after a crash report end the process at once, without the Windows

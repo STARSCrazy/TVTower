@@ -5675,12 +5675,15 @@ endrem
 					If player.isLocalAI() and player.playerAI.GetNextEventCount() > 0
 						'print "SYNCWAIT. MIN. P" + player.playerID +"  EventQueue: "  + player.PlayerAI.GetNextEventCount() + " (sync=" + player.playerAI.GetNextToSynchronizeEventCount() + ")   Events: last=" + player.playerAI.GetLastEventID() + "/" + TAIEvent.GetNameByID(player.playerAI.GetLastEventID())+"/"+player.playerAI.GetLastEventTime()+"ms  curr=" + player.playerAI.GetCurrentEventID() + "/" + TAIEvent.GetNameByID(player.playerAI.GetCurrentEventID())+"/"+player.playerAI.GetCurrentEventTime()+"ms" + "  next=" + player.playerAI.GetNextEventID() + "/" + TAIEvent.GetNameByID(player.playerAI.GetNextEventID()) + "   " + GetWorldTime().GetFormattedGameDate()
 
+						'hang reports: which AI the main loop waits for
+						TVTCrash_MainWaits(player.playerID, player.playerAI.GetNextEventCount())
 						allReady = False
 						exit
 					EndIf
 				Next
 '				if not allReady then Delay(1)
 			Until allReady
+			TVTCrash_MainWaits(0, 0)
 		EndIf
 
 
