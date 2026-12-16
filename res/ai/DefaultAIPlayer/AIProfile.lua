@@ -231,7 +231,7 @@ AIProfile.STYLE_PRESETS = {
 		genreWeights = { [GENRE.Action] = 1.1, [GENRE.Thriller] = 1.1, [GENRE.Crime] = 1.1 },
 		targetGroupWeights = {} },
 	-- early many stations, cable, satellites
-	Expander = { profitImage = 30, expansionDrive = 10, aggression = 2, production = 2,
+	Expander = { profitImage = 20, expansionDrive = 8, aggression = 2, production = 2,
 		genreWeights = {}, targetGroupWeights = {} },
 	-- own productions later in the game (focus picked in MakePersonality)
 	Producer = { profitImage = 55, expansionDrive = 4, aggression = 2, production = 10,
