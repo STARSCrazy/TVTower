@@ -36,6 +36,10 @@ Type TAiBase
 	'eg. for the AI benchmark harness)
 	Field eventTimeTotal:Long = 0 {nosave}
 	Field eventsHandled:Long = 0 {nosave}
+	'cast slots of the planned own productions and how many went to people
+	'of earlier own productions (measurement, AI benchmark harness)
+	Field castSlots:Int = 0 {nosave}
+	Field castReused:Int = 0 {nosave}
 	Field toSynchronizeCount:Int = 0
 	Field eventQueue:TAIEvent[]
 
@@ -168,6 +172,14 @@ endrem
 				print "Unhandled AIEvent: " + event.id
 		End Select
 
+		'an exception left uncaught here ends the game from this thread:
+		'the exit closes the window outside the main thread and hangs (bench
+		'hang reports). Log it, count it as an AI error and go on.
+		Catch ex:Object
+			Local text:String = "?"
+			If ex Then text = ex.ToString()
+			TLogger.Log("TAiBase #" + playerID, "Exception in AI event " + event.id + " (" + TAIEvent.GetNameByID(event.id) + "): " + text, LOG_ERROR)
+			If _luaEngine Then _luaEngine.errorCount :+ 1
 		Finally
 			TVTCrash_AILeave(playerID)
 		End Try
