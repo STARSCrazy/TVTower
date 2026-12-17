@@ -775,3 +775,17 @@ Serien je 8 × 150 Tage, hard; „one" = 1 × Siegmodus gegen 3 × ohne (Sitz ro
 - Kontrolle Schalter aus (w1-hne, 19 × 28): hard +0,561, normal +0,299, easy −0,350, ref −0,510 – wie e3.
 - Abstürze/Hänger in 150-Tage-Partien 1–2 von 8 je Serie, auch ohne Siegmodus (betty-long, w1-hne). Einmal Lua-Fehler `TaskMovieDistributor.lua:920` (`isAvailable` nil), alt, nicht angefasst.
 - Tests: Lua 98/98, gesamt nur die 11 bekannten Fehler.
+
+## 2026-12-17 – Siegmodus nachgemessen, Stars, Hänger und Abstürze
+
+**Siegmodus** (1 × Siegmodus gegen 3 × ohne, 150 Tage):
+- w5 (Stand wie committet, neue Seeds, 7 gültig von 10 fertigen; Reihe bei Speicherknappheit vom System abgebrochen): Siegmodus 6/7 zuerst bei 100 %, Tag 68, 70, 81, 86, 88, 96; einmal nie (ohne Siegmodus erster an Tag 126).
+- w6: dazu Abendessen ab 16 Uhr für den nächsten Tag und vor Bettys Tür warten (Betty nur 9–16 Uhr im Büro). 6/9 zuerst, Tag 84–103; Abendessen 30–39 wie ohne → **zurückgenommen**.
+
+**Stars bei Eigenproduktionen** (`sm_PlanProduction`): vor jedem Besetzungs-Versuch bekommt der Produzent die Darsteller der eigenen bisherigen Produktionen (Lizenzen im Besitz, `producerID` = Spieler) als Favoriten. Neue CSV-Spalten `castSlots`, `castReused`. w6: 35–45 % der Rollen an Leute früherer eigener Produktionen, 10–44 Produktionen je KI in 150 Tagen.
+
+**Hänger und Abstürze** (Berichte mit Update-Thread-Zustand, `symbolize.py`, Symboltabelle für `??`):
+- Hänger w5 run003: unbehandelte BlitzMax-Ausnahme in einem KI-Ereignis → `bbExThrow` → `exit` → `EndGraphics` → `SDL_DestroyWindow` aus dem KI-Thread → hängt. Behoben: `HandleAIEvent` fängt Ausnahmen, loggt sie als Fehler und zählt sie als KI-Fehler. In w6 zweimal gefangen („Unknown Event id 965247", „FillScoresFromString: Invalid serialized string").
+- Hänger w5 run009 und Absturz w4 run002: KI-Thread in `st_StartProduction` → `CalculateCastFit` → `GetFinishedProductionProgrammeDataList` (`TList.Sort` endlos bzw. Zugriffsfehler).
+- Abstürze w3, w6: KI-Thread in `isRoomUnused`/`doLeaveRoom` → `TRoomBase.isOccupant` → `MapContains` (Zugriffsfehler).
+- Gemeinsame Ursache: Lua läuft im KI-Thread und ruft Spielfunktionen auf, während der Hauptthread dieselben Daten ändert (Caches, Raum-Belegung). **Offen**, Entscheidung Manuel.

@@ -2026,6 +2026,65 @@ endrem
 
 	'=== SUPERMARKET ===
 
+	'people cast in the own (player) productions of the licences owned now
+	Method _GetOwnProductionsCast:TPersonBase[]()
+		Local result:TList = CreateList()
+		For Local licence:TProgrammeLicence = EachIn GetPlayerProgrammeCollection(Self.ME).GetProgrammeLicences()
+			_AddOwnProductionCast(licence, Self.ME, result)
+			For Local sub:TProgrammeLicence = EachIn licence.subLicences
+				_AddOwnProductionCast(sub, Self.ME, result)
+			Next
+		Next
+		Local cast:TPersonBase[] = New TPersonBase[result.Count()]
+		Local i:Int = 0
+		For Local person:TPersonBase = EachIn result
+			cast[i] = person
+			i :+ 1
+		Next
+		Return cast
+	End Method
+
+
+	Function _AddOwnProductionCast(licence:TProgrammeLicence, playerID:Int, result:TList)
+		If Not licence Or Not licence.GetData() Then Return
+		Local data:TProgrammeData = licence.GetData()
+		If data.GetProducerID() <> playerID Then Return
+		For Local job:TPersonProductionJob = EachIn data.GetCast()
+			If Not job Or job.personID <= 0 Then Continue
+			Local person:TPersonBase = GetPersonBaseCollection().GetByID(job.personID)
+			If person And Not result.Contains(person) Then result.AddLast(person)
+		Next
+	End Function
+
+
+	'measurement (AI benchmark CSV castSlots, castReused): cast slots of
+	'the planned productions and how many went to people of own productions
+	Method _CountReusedCast(pc:TProductionConcept, ownCast:TPersonBase[])
+		Local player:TPlayerBase = GetPlayerBase(Self.ME)
+		If Not player Or Not player.playerAI Then Return
+		For Local person:TPersonBase = EachIn pc.cast
+			player.playerAI.castSlots :+ 1
+			For Local own:TPersonBase = EachIn ownCast
+				If own = person
+					player.playerAI.castReused :+ 1
+					Exit
+				EndIf
+			Next
+		Next
+	End Method
+
+
+	'fresh favorites for every cast try (ChooseCast counts every use and
+	'drops a favorite after 10)
+	Function _SetCastFavorites(producer:TProgrammeProducer, cast:TPersonBase[])
+		producer.castFavorites = cast[..]
+		producer.castFavoritesIDs = New Int[cast.length]
+		producer.castFavoritesUsageCount = New Int[cast.length]
+		For Local i:Int = 0 Until cast.length
+			producer.castFavoritesIDs[i] = cast[i].GetID()
+		Next
+	End Function
+
 	'plan all potential productions; handle already planned productions gracefully
 	'Returns result-ID: WRONGROOM / OK / FAILED / NOT_FOUND
 	'ATTENTION:
@@ -2039,6 +2098,10 @@ endrem
 		If Not _PlayerInRoom("supermarket") Then Return Self.RESULT_WRONGROOM
 		Local result:Int = Self.RESULT_NOTFOUND
 		Local producer:TProgrammeProducer = new TProgrammeProducer
+		'the cast of the own productions so far: reused (as the programme
+		'producers do with their favorites), so people gain experience and
+		'fame with this channel
+		Local ownCast:TPersonBase[] = _GetOwnProductionsCast()
 		For Local pc:TProductionConcept = eachin GetPlayerProgrammeCollection(Self.ME).GetProductionConcepts()
 			If pc
 				If pc.IsDepositPaid()
@@ -2056,6 +2119,7 @@ endrem
 					Local pcCost:Int=-1
 					For Local i:Int = 1 To 15
 						producer.ChooseProductionCompany(pc, pc.script)
+						_SetCastFavorites(producer, ownCast)
 						producer.ChooseCast(pc, pc.script)
 						producer.ChooseFocusPoints(pc, pc.script)
 						pcCost = pc.GetTotalCost()
@@ -2068,6 +2132,7 @@ endrem
 						'do another round trying to reach the maximum budget used so far
 						If pcCost >= budgetToUse * 0.75 and pcCost <= budgetToUse and pc.PayDeposit() = True
 							result = Self.RESULT_OK
+							_CountReusedCast(pc, ownCast)
 							Exit
 						EndIf
 					Next
@@ -2075,11 +2140,13 @@ endrem
 						'producer.experience = 90
 						For Local i:Int = 1 To 15
 							producer.ChooseProductionCompany(pc, pc.script)
+							_SetCastFavorites(producer, ownCast)
 							producer.ChooseCast(pc, pc.script)
 							producer.ChooseFocusPoints(pc, pc.script)
 							pcCost = pc.GetTotalCost()
 							If pcCost>= maxCost * 0.8 and pcCost <= maxCost * 1.25 and pc.PayDeposit() = True
 								result = Self.RESULT_OK
+								_CountReusedCast(pc, ownCast)
 								Exit
 							EndIf
 						Next
