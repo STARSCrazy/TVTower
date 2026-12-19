@@ -817,3 +817,4 @@ Nicht übernommen: fester Geldwert für Betty-Punkte von Sendungen (b1, b2, b4 g
 - Kontrolle Schalter aus (b4-hne, 20 × 28, Seeds wie w1-hne): hard +0,606, normal +0,196, easy −0,348, ref −0,454 – wie w1-hne (+0,561, +0,299, −0,350, −0,510).
 - Abstürze: b4 1 von 16 (KI-Thread in `st_StartProduction` → `CalculateCastFit` → `GenerateProducedProgrammesCache`, bekannte Thread-Ursache), b5 1 Hänger von 16 (Hauptfaden um 6:00 an Tag 9, alle KIs untätig; nicht ausgewertet).
 - Tests: Lua 101/101, gesamt nur die 11 bekannten Fehler.
+- 4 × Siegmodus (b6-all, abgebrochen nach 5 von 8): erster bei 100 % an Tag 90, 106, 109, 134, 1 Absturz, kein Hänger. Alle warten um 9:00 vor Bettys Tür und teilen sich die Abendessen; wer verliert, trägt das abgelehnte Abendessen den Tag über (die Lua-API kann kein Geschenk zurückgeben) und schenkt nichts anderes.
