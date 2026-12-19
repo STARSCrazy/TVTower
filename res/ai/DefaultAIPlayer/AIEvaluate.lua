@@ -292,7 +292,9 @@ function AIEvaluate.ProgrammeValue(env, licence, day, hour, prev, personality, s
 	local image = money * imageWeight * imageFactor
 	local betty = 0
 	if env.bettyPointsOf then
-		betty = money * AIEvaluate.BettyFactor(env.bettyPointsOf(licence), hour, personality, env.phase, bettyRatio)
+		local points = env.bettyPointsOf(licence)
+		betty = money * AIEvaluate.BettyFactor(points, hour, personality, env.phase, bettyRatio)
+		if env.phase == "win" then betty = betty + AIEvaluate.WinLoveValue(points, hour, bettyRatio) end
 	end
 
 	return (money + image + betty) * niche - loss, quote
@@ -714,6 +716,18 @@ function AIEvaluate.BettyPoints(info)
 	if blocks > 1 then points = points / blocks * 1.1 ^ (blocks - 1) end
 	if info.live then points = points * 1.1 end
 	return points
+end
+
+
+-- money worth of the love one broadcast hour brings while playing to win
+-- (phase "win"): its Betty points x the money a love point is worth
+-- (MONEY_PER_LOVE x Betty/money ratio, as for presents). Only positive
+-- points (culture). Betty's love does not depend on the audience: a share
+-- of the broadcast money alone (BettyFactor) ranks culture far too low in
+-- hours with few viewers.
+function AIEvaluate.WinLoveValue(points, hour, bettyRatio)
+	if points == nil or points <= 0 then return 0 end
+	return points * AIEvaluate.BettyHourFactor(hour) * AIEvaluate.MONEY_PER_LOVE * (bettyRatio or 1)
 end
 
 

@@ -528,7 +528,7 @@ local function buyTickWithStock(blocksCount, money, hour)
 		GetId = function() return 77 end, GetTitle = function() return "filler" end,
 		GetPrice = function() return 60000 end, isSingle = function() return 1 end,
 		GetQuality = function() return 0.3 end, GetMaxTopicality = function() return 1 end,
-		GetData = function() return { GetBlocks = function() return 2 end } end,
+		GetData = function() return { GetBlocks = function() return 2 end, IsCulture = function() return 0 end } end,
 		GetSubLicenceCount = function() return 0 end
 	}
 	local entry = { worth = 50000, gross = 110000, perMoney = 0.8, maxBid = 80000, used = {}, allowed = true, rated = true }
@@ -866,7 +866,7 @@ local function newOffer(id, price, series)
 		GetId = function() return id end, GetID = function() return id end, GetTitle = function() return "offer " .. id end,
 		GetPrice = function() return price end, isSingle = function() return single end, IsSingle = function() return single end,
 		GetQuality = function() return 0.3 end, GetMaxTopicality = function() return 1 end,
-		GetData = function() return { GetBlocks = function() return 2 end } end,
+		GetData = function() return { GetBlocks = function() return 2 end, IsCulture = function() return 0 end } end,
 		GetSubLicenceCount = function() return 0 end
 	}
 end

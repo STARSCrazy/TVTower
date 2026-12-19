@@ -647,7 +647,14 @@ function TaskMovieDistributor:AppraiseWithLimits(licence)
 	local appraise = self.AppraiseMovies
 	local limit = appraise.MovieMaxPrice
 	if licence:isSingle() ~= 1 then limit = appraise.SeriesMaxPrice end
-	return self:AppraiseLicence(licence, limit, appraise.MaxPricePerBlock)
+	local perBlock = appraise.MaxPricePerBlock
+	-- playing to win: culture is rated above the price limits (as in
+	-- JobBuyMovies:CheckPrice; the money reserve still applies there)
+	local player = getPlayer()
+	if player.phase == "win" and TaskMovieDistributor.WinCultureOverBudget(player.phase, licence.GetData().IsCulture() > 0, licence:GetPrice(TVT.ME), player.money) then
+		limit, perBlock = nil, nil
+	end
+	return self:AppraiseLicence(licence, limit, perBlock)
 end
 
 
@@ -1214,6 +1221,9 @@ function JobBuyMovies:CheckPrice(licence, maxPrice, seriesOverBudgetOk, stockBlo
 	local price = licence:GetPrice(TVT.ME)
 	local withinBudget = price <= self.Task.CurrentBudget and price <= maxPrice
 	local overBudgetSeries = player.coverage > 0.75 and licence:isSingle() ~= 1 and price < player.money / 2.5 and seriesOverBudgetOk == 1
+	-- playing to win: culture raises Betty's love, it may cost more than
+	-- the movie budget (bench c0: 94 % of the culture offers were over it)
+	if player.phase == "win" and TaskMovieDistributor.WinCultureOverBudget(player.phase, licence.GetData().IsCulture() > 0, price, player.money) then withinBudget = true end
 	local money = TVT:GetMoney()
 	local affordable = AIEvaluate.CanAfford(price, money, self.Task:BuyReserve(money, stockBlocks))
 	return (withinBudget and affordable) or overBudgetSeries, affordable, overBudgetSeries
@@ -1242,6 +1252,9 @@ function JobBuyMovies:Tick()
 		-- budget is: the first one worth buying uses up that exception,
 		-- bought or not.)
 		local payable, affordable, overBudgetSeries = self:CheckPrice(v, maxPrice, seriesOverBudgetOk, stockBlocks)
+		local culture = v.GetData().IsCulture() > 0
+		if culture then TaskSchedule.CountDecision(nil, "cultureOffer") end
+		if payable and culture then TaskSchedule.CountDecision(nil, "culturePayable") end
 		if payable then
 			-- earlier purchases of this visit may have covered its slots
 			local entry = licenceWorths[v:GetId()] or earlierWorths[v:GetId()]
@@ -1261,6 +1274,7 @@ function JobBuyMovies:Tick()
 					if TVT.md_doBuyProgrammeLicence(v:GetId()) == TVT.RESULT_OK then
 						AIEvaluate.ReserveSlots(entry.used)
 						TaskSchedule.CountDecision(nil, "buy")
+						if culture then TaskSchedule.CountDecision(nil, "cultureBuy") end
 						TaskSchedule.CountDecision(nil, "buyWorth" .. TaskMovieDistributor.WorthClass(entry.worth, priceToPay))
 						stockBlocks = stockBlocks + TaskMovieDistributor.LicenceBlocks(v)
 					end
@@ -1436,6 +1450,13 @@ function JobSellSuitcaseLicences:Tick()
 	self.Status = JOB_STATUS_DONE
 end
 -- <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+
+
+-- whether a culture licence may be bought over the movie budget and the
+-- maximum price: only playing to win, at most like a series over budget
+function TaskMovieDistributor.WinCultureOverBudget(phase, culture, price, money)
+	return phase == "win" and culture and price < money / 2.5
+end
 
 
 -- class of a purchase for the decision statistics: worth against price

@@ -44,14 +44,20 @@ TaskBetty.BUY_PRIORITY = 2
 TaskBetty.BUY_PRIORITY_MAX = 5
 
 
+-- Betty's office with a present, else the supermarket
+function TaskBetty.TargetRoomFor(carrying)
+	if carrying then return TVT.ROOM_BETTY end
+	return TVT.ROOM_SUPERMARKET
+end
+
+
 function TaskBetty:Activate()
 	self.carrying = TVT.be_getCurrentPresent() >= 0
+	self.TargetRoom = TaskBetty.TargetRoomFor(self.carrying)
 	if self.carrying then
-		self.TargetRoom = TVT.ROOM_BETTY
 		self.GiveJob = JobGivePresent()
 		self.GiveJob.Task = self
 	else
-		self.TargetRoom = TVT.ROOM_SUPERMARKET
 		self.BuyJob = JobBuyPresent()
 		self.BuyJob.Task = self
 	end
@@ -136,6 +142,11 @@ end
 -- override: while racing for the dinner the closed door does not lower
 -- the priority, and the AI waits at the door and tries every minute
 function TaskBetty:RecalcPriority()
+	-- the room it goes to now (Activate sets it only when the task starts):
+	-- with a stale Betty office the closed door (17:00-9:00) lowered the
+	-- priority of buying tomorrow's dinner in the supermarket to 0.2
+	-- (not while running: its jobs go to the room chosen on Activate)
+	if getPlayer().CurrentTask ~= self then self.TargetRoom = TaskBetty.TargetRoomFor(TVT.be_getCurrentPresent() >= 0) end
 	AITask.RecalcPriority(self)
 	if self:IsRacing() then
 		self.CurrentPriority = TaskBetty.RACE_PRIORITY
@@ -213,10 +224,17 @@ function TaskBetty.BestPresent(env, presentCount, priceOf, money, image, phase)
 end
 
 
+function TaskBetty.HourStamp(day, hour)
+	return day * 24 + hour
+end
+
+
 -- plans the present to buy, at most once per game hour
 function TaskBetty:PlanPresent(force)
 	local player = getPlayer()
-	local hourStamp = math.floor((player.minutesGone or 0) / 60)
+	-- the clock hour (the present rules change on full hours, eg. the
+	-- dinner for tomorrow from 16:00; minutesGone / 60 did not match them)
+	local hourStamp = TaskBetty.HourStamp(TVT.GetDay(), player.hour or 0)
 	if not force and self.planHour == hourStamp then return end
 	self.planHour = hourStamp
 	local money = TVT:GetMoney()
@@ -270,6 +288,7 @@ function JobBuyPresent:Tick()
 		local price = TVT.be_getPresentPrice(index)
 		local result = TVT.be_buyPresent(index)
 		if result == TVT.RESULT_OK then
+			if TaskBetty.IsDinner(index) then TaskSchedule.CountDecision(nil, "dinnerBuy") end
 			task.presentSpend = (task.presentSpend or 0) + price
 			MY.SetAIStringData("bettySpend", tostring(task.presentSpend))
 			self:LogInfo(string.format("BETTY bought present %d for %d (worth %.0f, love %d)", index, price, task.wantedWorth, TVT.be_getInLove()))

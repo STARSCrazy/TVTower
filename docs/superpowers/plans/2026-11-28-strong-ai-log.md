@@ -788,7 +788,7 @@ Serien je 8 × 150 Tage, hard; „one" = 1 × Siegmodus gegen 3 × ohne (Sitz ro
 - Hänger w5 run003: unbehandelte BlitzMax-Ausnahme in einem KI-Ereignis → `bbExThrow` → `exit` → `EndGraphics` → `SDL_DestroyWindow` aus dem KI-Thread → hängt. Behoben: `HandleAIEvent` fängt Ausnahmen, loggt sie als Fehler und zählt sie als KI-Fehler. In w6 zweimal gefangen („Unknown Event id 965247", „FillScoresFromString: Invalid serialized string").
 - Hänger w5 run009 und Absturz w4 run002: KI-Thread in `st_StartProduction` → `CalculateCastFit` → `GetFinishedProductionProgrammeDataList` (`TList.Sort` endlos bzw. Zugriffsfehler).
 - Abstürze w3, w6: KI-Thread in `isRoomUnused`/`doLeaveRoom` → `TRoomBase.isOccupant` → `MapContains` (Zugriffsfehler).
-- Gemeinsame Ursache: Lua läuft im KI-Thread und ruft Spielfunktionen auf, während der Hauptthread dieselben Daten ändert (Caches, Raum-Belegung). **Offen**, Entscheidung Manuel.
+- Gemeinsame Ursache: Lua läuft im KI-Thread und ruft Spielfunktionen auf, während der Hauptthread dieselben Daten ändert (Caches, Raum-Belegung). Behoben am 2026-12-19 (Spieldaten-Sperre `TWorldLock`, siehe unten).
 
 ## 2026-12-19 – Siegmodus schneller: das Abendessen-Rennen um 9 Uhr
 
@@ -818,3 +818,31 @@ Nicht übernommen: fester Geldwert für Betty-Punkte von Sendungen (b1, b2, b4 g
 - Abstürze: b4 1 von 16 (KI-Thread in `st_StartProduction` → `CalculateCastFit` → `GenerateProducedProgrammesCache`, bekannte Thread-Ursache), b5 1 Hänger von 16 (Hauptfaden um 6:00 an Tag 9, alle KIs untätig; nicht ausgewertet).
 - Tests: Lua 101/101, gesamt nur die 11 bekannten Fehler.
 - 4 × Siegmodus (b6-all, abgebrochen nach 5 von 8): erster bei 100 % an Tag 90, 106, 109, 134, 1 Absturz, kein Hänger. Alle warten um 9:00 vor Bettys Tür und teilen sich die Abendessen; wer verliert, trägt das abgelehnte Abendessen den Tag über (die Lua-API kann kein Geschenk zurückgeben) und schenkt nichts anderes.
+
+## 2026-12-19 – Kultur hilft im Siegmodus, Spieldaten-Sperre, Betty-Aufgabe
+
+Messung wie oben (1 × Siegmodus gegen 3 × ohne, hard, Sitz rotiert, Seeds 14000–14003, `stopAtLove` 10 000). Neue Lua-Zähler in `decisions.csv`: `cultureOffer`, `culturePayable`, `cultureBuy` (Filmhändler), `raceWithDinner`, `raceNoDinner` (8:40 im Siegmodus), `dinnerBuy`.
+
+**Kultur kam nie zur Bewertung (c0, 8 × 40 Tage):** je KI ≈ 380 Kultur-Angebote gesehen, nur ≈ 23 im Preisrahmen, ≈ 11 gekauft – Siegmodus wie ohne. 94 % der Kultur-Lizenzen fielen an den Preisgrenzen heraus (`JobBuyMovies:CheckPrice`: Budget/Höchstpreis; `TaskMovieDistributor:AppraiseWithLimits`: Höchstpreis je Film und Block, sonst `allowed = false`). Darum brachte der feste Geldwert für Kultur in b1/b2 nichts.
+
+Übernommen (nur Phase „win"):
+- `TaskMovieDistributor.WinCultureOverBudget`: Kultur darf über Budget und beide Preisgrenzen, höchstens Geld / 2,5 (wie eine Serie über Budget); die Geldreserve (`CanAfford`) gilt weiter.
+- `AIEvaluate.WinLoveValue` in `ProgrammeValue`: zusätzlich zum Anteil am Werbegeld die Liebe selbst, Betty-Punkte × Stundenfaktor × `MONEY_PER_LOVE` × Betty/Geld-Verhältnis (wie bei Geschenken). Nur positive Punkte; Erotik/Trash bleiben über `BettyFactor` bestraft (der Fehler von b1).
+
+**Spieldaten-Sperre (`source/game.worldlock.bmx`):** Ursache der Abstürze im KI-Thread: `PopNextEvent` nimmt das Ereignis vor dem Abarbeiten aus der Warteschlange, die Minuten-Abstimmung (`DEV_SYNC_AI_ON_TIME`) sah eine leere Schlange und ließ das Spiel weiterlaufen, während die KI ihr letztes Ereignis (meist `OnMinute`) noch rechnete. Jetzt hält der Hauptthread `TWorldLock` ab Beginn der Spielschleife; der KI-Thread nimmt ihn für seine Ereignisse (`TAI.CallUpdate`, Merker `_busy`). Freigegeben wird er nur in `TAiBase.WaitForIdle` (Ende jeder Schleifenrunde, Minuten-/Sekunden-Abstimmung, vor dem Speichern mit 5 s Zeitlimit, `Stop`). Spiel und KI ändern die Daten nie gleichzeitig. Die beiden Caches, die bisher nur der Hauptthread bauen durfte (`_GetLicencesGUID`, `_GetAllAntennasLayer`), baut jetzt auch ein KI-Thread, der die Sperre hält (sonst Verklemmung). Tempo gleich (≈ 7 s je Spieltag bei 6–8 Partien parallel).
+
+**Betty-Aufgabe (c1–c3 zeigten es; Fehler galt für alle KIs):** Mit der Sperre kaufte die Siegmodus-KI das Abendessen nur noch an jedem zweiten Tag (`raceNoDinner` ≈ die Hälfte; c2 = alte KI b5 mit neuem Spiel: Tag 58–81). Zwei Fehler in `TaskBetty`:
+- `TargetRoom` blieb Bettys Büro vom letzten Start; ab 17:00 ist es zu, `AITask.RecalcPriority` setzte die Priorität für den Einkauf im Supermarkt auf 0,2–0,4. Jetzt setzt `TaskBetty:RecalcPriority` das Ziel nach dem, was die KI trägt (`TargetRoomFor`), außer während die Aufgabe läuft.
+- `PlanPresent` plante je `minutesGone / 60`, nicht je Uhr-Stunde; die Regel „ab 16:00 das Abendessen" griff oft erst spät. Jetzt `HourStamp(Tag, Stunde)`.
+
+| Reihe | Stand | gültig | Siegmodus zuerst | Sieg-Tag | Sendungs-Liebe | Kultur-Käufe Siegmodus / andere |
+|---|---|---|---|---|---|---|
+| b5 | vorher | 15/16 (1 Hänger) | 15/15 | 39–53, Mittel 45,1 | ≈ 1 650 | – |
+| c1 | + Sperre + Kultur | 16/16 | 16/16 | 53–72, Mittel 62,6 | ≈ 2 300 | – |
+| c2 | KI b5 + Sperre | 8/8 | 8/8 | 58–81, Mittel 64,6 | – | – |
+| c4 | c1 + Betty-Aufgabe | 16/16 | 16/16 | 42–50, Mittel 45,1 | 1 945 | 15 / 12 |
+| **c5 übernommen** | c4 + Kultur auch über die Bewertungs-Preisgrenze | 16/16 | 16/16 | 39–52, Mittel 43,8 | 2 926 | 26 / 9 |
+
+- Kontrolle Schalter aus (c5-hne, 20 × 28, Seeds wie b4-hne): hard +0,550, normal +0,123, easy −0,216, ref −0,457 – wie b4-hne (+0,606, +0,196, −0,348, −0,454).
+- Abstürze/Hänger: 0 in 84 Partien (c1–c5, c5-hne); vorher etwa 1 je 16.
+- Tests: Lua 104/104, gesamt nur die 11 bekannten Fehler.

@@ -179,3 +179,34 @@ function Test_WinDinnerRace()
 	assert(not TaskBetty.IsDinnerRace(false, 9, 0, true, false, false), "only with the switch")
 	assert(TaskBetty.IsDinner(1) and not TaskBetty.IsDinner(3), "dinner is present 1")
 end
+
+
+-- culture is worth its love for Betty, not only a share of the broadcast
+-- money: the same at any audience, nothing for programmes Betty dislikes
+function Test_WinCultureLoveValue()
+	LuaTest.AssertEquals(30 * AIEvaluate.MONEY_PER_LOVE * 6, AIEvaluate.WinLoveValue(30, 12, 6), "30 points at noon")
+	LuaTest.AssertEquals(30 * 1.25 * AIEvaluate.MONEY_PER_LOVE * 6, AIEvaluate.WinLoveValue(30, 20, 6), "evening counts more")
+	LuaTest.AssertEquals(0, AIEvaluate.WinLoveValue(-20, 20, 6), "erotic: no love value (BettyFactor punishes it)")
+	LuaTest.AssertEquals(0, AIEvaluate.WinLoveValue(nil, 20, 6), "no points")
+end
+
+
+-- playing to win, culture may cost more than the movie budget
+function Test_WinCultureOverBudget()
+	LoadAIModule("TaskMovieDistributor")
+	assert(TaskMovieDistributor.WinCultureOverBudget("win", true, 900000, 3000000), "culture to win")
+	assert(not TaskMovieDistributor.WinCultureOverBudget("late", true, 900000, 3000000), "only playing to win")
+	assert(not TaskMovieDistributor.WinCultureOverBudget("win", false, 900000, 3000000), "only culture")
+	assert(not TaskMovieDistributor.WinCultureOverBudget("win", true, 1300000, 3000000), "at most money / 2.5")
+end
+
+
+-- the Betty task aims at the room it goes to now: with a stale closed
+-- office it did not buy tomorrow's dinner after 17:00; presents are
+-- planned per clock hour (the rules change at full hours)
+function Test_BettyTargetRoomAndHour()
+	assert(TaskBetty.TargetRoomFor(true) == TVT.ROOM_BETTY, "present in hand: Betty")
+	assert(TaskBetty.TargetRoomFor(false) == TVT.ROOM_SUPERMARKET, "else the supermarket")
+	assert(TaskBetty.HourStamp(3, 15) ~= TaskBetty.HourStamp(3, 16), "16:00 is a new hour")
+	LuaTest.AssertEquals(TaskBetty.HourStamp(3, 16), TaskBetty.HourStamp(3, 16), "same hour")
+end

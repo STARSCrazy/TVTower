@@ -1218,6 +1218,11 @@ function OnMinute(number)
 	if minute == TaskBetty.RACE_MINUTE and player.hour == TaskBetty.RACE_HOUR and player.playToWin then
 		local betty = player.TaskList[_G["TASK_BETTY"]]
 		if betty and betty:IsRacing() and player.CurrentTask ~= betty then player:ForceNextTask() end
+		-- benchmark: how often the race starts without the dinner in hand
+		if player.phase == "win" then
+			if betty and betty:IsRacing() then TaskSchedule.CountDecision(nil, "raceWithDinner")
+			else TaskSchedule.CountDecision(nil, "raceNoDinner") end
+		end
 	end
 
 	if minute == 6 then
