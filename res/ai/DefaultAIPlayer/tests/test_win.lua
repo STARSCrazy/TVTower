@@ -210,3 +210,18 @@ function Test_BettyTargetRoomAndHour()
 	assert(TaskBetty.HourStamp(3, 15) ~= TaskBetty.HourStamp(3, 16), "16:00 is a new hour")
 	LuaTest.AssertEquals(TaskBetty.HourStamp(3, 16), TaskBetty.HourStamp(3, 16), "same hour")
 end
+
+
+-- with the switch on the dinner is bought in every phase: high priority
+-- with empty hands, no image cap (the engine has none)
+function Test_WinDinnerBuyAnyPhase()
+	assert(TaskBetty.IsDinnerBuy(true, false, 1), "switch on, empty hands, dinner planned")
+	assert(not TaskBetty.IsDinnerBuy(false, false, 1), "only with the switch")
+	assert(not TaskBetty.IsDinnerBuy(true, true, 1), "hands full")
+	assert(not TaskBetty.IsDinnerBuy(true, false, 3), "not for the novel")
+	assert(not TaskBetty.IsDinnerBuy(true, false, -1), "nothing planned")
+	local env = { playToWin = true, love = 6000, fixedCosts = 100000, ownGivenCount = function() return 20 end }
+	assert(AIEvaluate.PresentWorth(env, { index = 1, price = 500 }, 1000000, 10, "mid") > 0, "dinner beyond the image cap with the switch")
+	env.playToWin = false
+	assert(AIEvaluate.PresentWorth(env, { index = 1, price = 500 }, 1000000, 10, "mid") < 0, "image cap without the switch")
+end

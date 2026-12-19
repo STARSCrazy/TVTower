@@ -1689,9 +1689,11 @@ function AIEvaluate.PresentWorth(env, present, money, image, phase)
 
 	local gain = AIEvaluate.PresentLoveGain(env, present.index)
 	-- the image cap is an assumption (switched off in the engine); playing
-	-- to win, the AI goes for the love regardless
+	-- to win (and with the switch on also outside the win phase: the dinner
+	-- chain broke on days with too little image, bench c5) the AI goes for
+	-- the love regardless
 	local limit = AIEvaluate.LoveLimit(image)
-	if phase == "win" then limit = AIEvaluate.LOVE_MAXIMUM end
+	if phase == "win" or env.playToWin then limit = AIEvaluate.LOVE_MAXIMUM end
 	gain = math.min(gain, limit - (env.love or 0))
 	if gain <= 0 then return refused end
 

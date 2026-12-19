@@ -131,6 +131,15 @@ function TaskBetty.IsDinnerRace(playToWin, hour, minute, carryingDinner, givenTo
 end
 
 
+-- buying the dinner with the switch on (any phase): empty hands and the
+-- planned present is the dinner (TaskBetty.WinPresentRule: before 9:00
+-- and from 16:00 only the dinner, in the morning the dinner first)
+TaskBetty.DINNER_BUY_PRIORITY = 200
+function TaskBetty.IsDinnerBuy(playToWin, carrying, wantedPresent)
+	return playToWin and not carrying and wantedPresent ~= nil and TaskBetty.IsDinner(wantedPresent)
+end
+
+
 function TaskBetty:IsRacing()
 	local player = getPlayer()
 	local today = TVT.GetDay()
@@ -142,12 +151,20 @@ end
 -- override: while racing for the dinner the closed door does not lower
 -- the priority, and the AI waits at the door and tries every minute
 function TaskBetty:RecalcPriority()
+	local player = getPlayer()
 	-- the room it goes to now (Activate sets it only when the task starts):
 	-- with a stale Betty office the closed door (17:00-9:00) lowered the
 	-- priority of buying tomorrow's dinner in the supermarket to 0.2
 	-- (not while running: its jobs go to the room chosen on Activate)
 	if getPlayer().CurrentTask ~= self then self.TargetRoom = TaskBetty.TargetRoomFor(TVT.be_getCurrentPresent() >= 0) end
 	AITask.RecalcPriority(self)
+	-- with the switch on the dinner for the next morning is bought in every
+	-- phase (missing a day costs the chain about a day; bench c5: 3.5 days
+	-- missed a game, mostly outside the win phase)
+	if TaskBetty.IsDinnerBuy(player.playToWin == true, TVT.be_getCurrentPresent() >= 0, self.wantedPresent)
+	   and TVT.TimeToMinutes(TVT.GetRoomBlockedTimeString(self.TargetRoom)) < 1 then
+		self.CurrentPriority = math.max(self.CurrentPriority, TaskBetty.DINNER_BUY_PRIORITY)
+	end
 	if self:IsRacing() then
 		self.CurrentPriority = TaskBetty.RACE_PRIORITY
 		self.WaitBlockedMinutes = TaskBetty.RACE_WAIT_MINUTES

@@ -846,3 +846,26 @@ Messung wie oben (1 × Siegmodus gegen 3 × ohne, hard, Sitz rotiert, Seeds 1400
 - Kontrolle Schalter aus (c5-hne, 20 × 28, Seeds wie b4-hne): hard +0,550, normal +0,123, easy −0,216, ref −0,457 – wie b4-hne (+0,606, +0,196, −0,348, −0,454).
 - Abstürze/Hänger: 0 in 84 Partien (c1–c5, c5-hne); vorher etwa 1 je 16.
 - Tests: Lua 104/104, gesamt nur die 11 bekannten Fehler.
+
+## 2026-12-19 – Abendessen-Kette reißt nicht mehr ab
+
+Befund c5: die Siegmodus-KI gab das Abendessen schon ab Tag 1–2, verpasste aber im Mittel 3,5 Tage je Partie, oft mehrere am Stück, an Tagen außerhalb der Phase „win" (Geld knapp, Kredit hoch). Ursachen: `PresentWorth` begrenzte außerhalb von „win" die Liebe auf 1,5 × Image (eine Annahme; im Spiel abgeschaltet), und der Einkauf hatte dort nur die normale, niedrige Priorität.
+
+Übernommen (nur mit Schalter `aiPlayToWin`, in jeder Phase):
+- `PresentWorth`: keine Image-Grenze mit Schalter.
+- `TaskBetty.IsDinnerBuy` / `DINNER_BUY_PRIORITY` 200: mit leeren Händen und dem Abendessen als geplantem Geschenk hohe Priorität für den Einkauf (nicht bei gesperrtem Supermarkt).
+
+| Reihe | gültig | Sieg-Tag | Abendessen Siegmodus / andere |
+|---|---|---|---|
+| c5 | 16/16 | 39–52, Mittel 43,8 | 34–43 / 0–6 |
+| **c6** | 16/16 | 35–42, Mittel 39,2 | an jedem Tag / 0–1 |
+
+Langfristig (c5-long gegen c6-long, 8 × 90 Tage ohne Stopp, Seeds 14000–14001), Mittel der Siegmodus-KI:
+
+| Tag | Reinvermögen c5 / c6 | Reichweite c5 / c6 | Prime-Anteil c5 / c6 |
+|---|---|---|---|
+| 30 | 4,8 / 5,0 Mio. | 7,6 / 7,4 Mio. | 0,221 / 0,200 |
+| 60 | 21,2 / 17,2 Mio. | 44,8 / 46,1 Mio. | 0,191 / 0,172 |
+| 90 | 83,8 / 85,1 Mio. | 70,5 / 70,8 Mio. | 0,207 / 0,204 |
+
+Kein Nachteil auf lange Sicht (Unterschiede im Rauschen, keine Pleite). Beide Siegmodus-Stände liegen wirtschaftlich deutlich hinter den KIs ohne Schalter (Tag 90 Reinvermögen ≈ 85 gegen ≈ 159 Mio., Score −0,6 bis −0,7 gegen +0,2): der Preis des Siegmodus, nicht der Abendessen-Änderung. In den langen Partien Sieg-Tag 41,0 (c6) gegen 45,1 (c5). Abstürze: 0 in 32 Partien. Tests: Lua 105/105.
