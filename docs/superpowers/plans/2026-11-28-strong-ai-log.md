@@ -802,7 +802,7 @@ Messung: 1 × Siegmodus gegen 3 × ohne, hard, Sitz rotiert, Seeds 14000–14003
 | b1: Kultur-Punkte mit festem Geldwert statt Anteil am Werbegeld | abgebrochen | – | – | Sendungs-Liebe bis Tag 55 nur 20–450 statt 1 200–2 700 (Erotik/Trash kaum noch bestraft) |
 | b2: alte Bewertung + fester Geldwert ×3 | 1 (abgebrochen) | 1/1 | 86 | wie b0 |
 | **b4:** b2 + Abendessen-Rennen und Geschenk-Regeln | 15 | 15/15 | 41–50, einmal 62 (Mittel 45,9) | 38–43 / 0–9 |
-| **b5 übernommen:** b4 ohne den festen Geldwert für Kultur | 12 | 12/12 | 39–53 (Mittel 45,2) | 36–44 / 0–5 |
+| **b5 übernommen:** b4 ohne den festen Geldwert für Kultur | 15 | 15/15 | 39–53 (Mittel 45,1, Median 44) | 36–44 / 0–5 |
 
 Übernommen (nur mit Schalter `aiPlayToWin`, in jeder Phase, auch in der Krise):
 - **Abendessen-Rennen** (`TaskBetty.IsDinnerRace`): mit dem Abendessen in der Hand ab 8:40 zu Bettys Tür (Priorität 1000, `ForceNextTask` um 8:40), dort bis 25 min vor dem geschlossenen Büro warten und jede Minute versuchen (`AIJobGoToRoom` liest `WaitBlockedMinutes`, `GoToRedoMinutes` der Aufgabe; Standard 10/10 wie vorher). Ergebnis: Abendessen um 9:01–9:03.
@@ -815,5 +815,5 @@ Nicht übernommen: fester Geldwert für Betty-Punkte von Sendungen (b1, b2, b4 g
 - Liebe der Siegmodus-KI beim Sieg (b5, Tag ≈ 45): Sendungen 1 000–3 000, Nachrichten 800–1 500, der Rest aus Geschenken, davon die Abendessen-Kette ≈ 6 000 (100 × (1,1^n − 1)).
 - Sitz 1 gewinnt etwas später (b5: 46–53, sonst 39–46). Ursache nicht untersucht.
 - Kontrolle Schalter aus (b4-hne, 20 × 28, Seeds wie w1-hne): hard +0,606, normal +0,196, easy −0,348, ref −0,454 – wie w1-hne (+0,561, +0,299, −0,350, −0,510).
-- Abstürze: b4 1 von 16 (KI-Thread in `st_StartProduction` → `CalculateCastFit` → `GenerateProducedProgrammesCache`, bekannte Thread-Ursache), b5 4 von 16 noch nicht ausgewertet.
+- Abstürze: b4 1 von 16 (KI-Thread in `st_StartProduction` → `CalculateCastFit` → `GenerateProducedProgrammesCache`, bekannte Thread-Ursache), b5 1 Hänger von 16 (Hauptfaden um 6:00 an Tag 9, alle KIs untätig; nicht ausgewertet).
 - Tests: Lua 101/101, gesamt nur die 11 bekannten Fehler.
