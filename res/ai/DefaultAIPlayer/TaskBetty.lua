@@ -83,14 +83,68 @@ end
 
 function TaskBetty:getSituationPriority()
 	local player = getPlayer()
-	if TVT.be_getCurrentPresent() >= 0 then
+	local carried = TVT.be_getCurrentPresent()
+	if carried >= 0 then
 		if self.rejectedDay == TVT.GetDay() then return 0 end
+		-- with the switch on: the dinner for tomorrow (own dinner given today)
+		if player.playToWin and TaskBetty.IsDinner(carried) and self.dinnerDay == TVT.GetDay() then return 0 end
 		return TaskBetty.CARRY_PRIORITY
 	end
 	self:PlanPresent()
 	if self.wantedPresent < 0 then return 0 end
 	local price = math.max(1, TVT.be_getPresentPrice(self.wantedPresent))
 	return math.min(TaskBetty.BUY_PRIORITY_MAX, TaskBetty.BUY_PRIORITY * (1 + self.wantedWorth / price))
+end
+
+
+-- playing to win, the AI carries the dinner to Betty's door before her
+-- office opens (9:00) and goes in at once: Betty takes one dinner a day
+-- for all channels, the first one. Bench: all AIs came between 9:02 and
+-- 9:16, the win AI got the dinner on about every fourth day.
+TaskBetty.RACE_PRIORITY = 1000
+TaskBetty.RACE_HOUR = 8
+TaskBetty.RACE_MINUTE = 40
+-- minutes to wait in front of the closed door, minutes between tries
+TaskBetty.RACE_WAIT_MINUTES = 25
+TaskBetty.RACE_REDO_MINUTES = 1
+
+
+function TaskBetty.IsDinner(index)
+	local known = AIEvaluate.PRESENT_KNOWLEDGE[index]
+	return known ~= nil and known.own == true
+end
+
+
+-- whether to race for today's dinner now (switch on - in every phase,
+-- also in a crisis -, carrying the dinner, none given or rejected today;
+-- from RACE_HOUR:RACE_MINUTE until Betty's office closes after 16:59)
+function TaskBetty.IsDinnerRace(playToWin, hour, minute, carryingDinner, givenToday, rejectedToday)
+	if not playToWin or not carryingDinner or givenToday or rejectedToday then return false end
+	if hour == TaskBetty.RACE_HOUR then return (minute or 0) >= TaskBetty.RACE_MINUTE end
+	return hour > TaskBetty.RACE_HOUR and hour <= 16
+end
+
+
+function TaskBetty:IsRacing()
+	local player = getPlayer()
+	local today = TVT.GetDay()
+	return TaskBetty.IsDinnerRace(player.playToWin == true, player.hour or 0, player.minute or 0,
+		TaskBetty.IsDinner(TVT.be_getCurrentPresent()), self.dinnerDay == today, self.rejectedDay == today)
+end
+
+
+-- override: while racing for the dinner the closed door does not lower
+-- the priority, and the AI waits at the door and tries every minute
+function TaskBetty:RecalcPriority()
+	AITask.RecalcPriority(self)
+	if self:IsRacing() then
+		self.CurrentPriority = TaskBetty.RACE_PRIORITY
+		self.WaitBlockedMinutes = TaskBetty.RACE_WAIT_MINUTES
+		self.GoToRedoMinutes = TaskBetty.RACE_REDO_MINUTES
+	else
+		self.WaitBlockedMinutes = nil
+		self.GoToRedoMinutes = nil
+	end
 end
 
 
@@ -105,38 +159,54 @@ function TaskBetty:GetPresentEnv()
 		personality = player.Personality,
 		crisis = AIEvaluate.InCrisis(player),
 		playToWin = player.playToWin == true,
-		dinnerFirst = TaskBetty.DinnerFirst(player.phase, player.hour or 0, self.dinnerDay == TVT.GetDay()),
+		presentRule = TaskBetty.WinPresentRule(player.playToWin == true, player.hour or 0, self.dinnerDay == TVT.GetDay()),
+		givenToday = function(index) return self.givenDays ~= nil and self.givenDays[index] == TVT.GetDay() end,
 		givenCount = function(index) return math.max(0, TVT.be_getPresentGivenCount(index)) end,
 		ownGivenCount = function(index) return counts[index] or 0 end
 	}
 end
 
 
--- playing to win, the dinner of the day comes first: in the morning if
--- none was given today (bench: also buying it in the evening for the
--- next day, carried over midnight, gave no more dinners)
-function TaskBetty.DinnerFirst(phase, hour, givenToday)
-	return phase == "win" and hour < AIEvaluate.WIN_DINNER_HOUR and not givenToday
+-- with the switch on (every phase), which presents to buy now (only one
+-- can be carried):
+-- "dinner" outside Betty's office hours (for her next opening, see
+-- IsDinnerRace) and from WIN_LAST_PRESENT_HOUR on (no other present can
+-- be given today any more); "dinnerFirst" in the morning if none was given
+-- today; else "others" (not the dinner: given today, or after noon a rival
+-- had it - carried all day it would block all other presents; neither a
+-- second novel of the day, env.givenToday).
+-- nil: switch off, any present.
+function TaskBetty.WinPresentRule(playToWin, hour, givenToday)
+	if not playToWin then return nil end
+	if hour < 9 or hour >= AIEvaluate.WIN_LAST_PRESENT_HOUR then return "dinner" end
+	if not givenToday and hour < AIEvaluate.WIN_DINNER_HOUR then return "dinnerFirst" end
+	return "others"
 end
 
 
 -- the present worth most now (index, worth); -1 if none is worth it
 function TaskBetty.BestPresent(env, presentCount, priceOf, money, image, phase)
 	local best, bestWorth = -1, 0
-	-- playing to win: the dinner of the day first (if worth it at all)
-	if env.dinnerFirst then
+	local rule = env.presentRule
+	-- playing to win: the dinner first (if worth it at all), or only it
+	if rule == "dinner" or rule == "dinnerFirst" then
 		for index = 0, presentCount - 1 do
-			local known = AIEvaluate.PRESENT_KNOWLEDGE[index]
-			if known ~= nil and known.own then
+			if TaskBetty.IsDinner(index) then
 				local worth = AIEvaluate.PresentWorth(env, { index = index, price = priceOf(index) }, money, image, phase)
 				if worth > 0 then return index, worth end
 			end
 		end
+		if rule == "dinner" then return best, bestWorth end
 	end
 	for index = 0, presentCount - 1 do
-		local worth = AIEvaluate.PresentWorth(env, { index = index, price = priceOf(index) }, money, image, phase)
-		if worth > bestWorth then
-			best, bestWorth = index, worth
+		local known = AIEvaluate.PRESENT_KNOWLEDGE[index]
+		local rejected = rule == "others" and (TaskBetty.IsDinner(index)
+			or (known ~= nil and known.oncePerDay and env.givenToday ~= nil and env.givenToday(index)))
+		if not rejected then
+			local worth = AIEvaluate.PresentWorth(env, { index = index, price = priceOf(index) }, money, image, phase)
+			if worth > bestWorth then
+				best, bestWorth = index, worth
+			end
 		end
 	end
 	return best, bestWorth
@@ -165,6 +235,8 @@ function TaskBetty:CountGiven(index)
 	else
 		self.ownGivenCounts[index] = (self.ownGivenCounts[index] or 0) + 1
 	end
+	if self.givenDays == nil then self.givenDays = {} end
+	self.givenDays[index] = TVT.GetDay()
 	self.presentsGiven = (self.presentsGiven or 0) + 1
 	MY.SetAIStringData("bettyPresents", tostring(self.presentsGiven))
 	if known ~= nil and known.own then

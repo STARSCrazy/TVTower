@@ -60,29 +60,33 @@ end
 -- the dinner of the day first (chain), then the expensive presents
 function Test_WinDinnerFirst()
 	local env = { love = 3000, fixedCosts = 1000000, personality = AIProfile.MakePersonality("Growth", "Expander", middleRnd),
-		crisis = false, playToWin = true, dinnerFirst = true, givenCount = function() return 0 end, ownGivenCount = function() return 5 end }
+		crisis = false, playToWin = true, presentRule = "dinnerFirst", givenCount = function() return 0 end, ownGivenCount = function() return 5 end }
 	local prices = {[0] = 99, 500, 1000, 30000, 60000, 80000, 100000, 250000, 500000, 1000000}
 	LuaTest.AssertEquals(1, TaskBetty.BestPresent(env, 10, function(i) return prices[i] end, 10000000, 40, "win"), "dinner first")
-	env.dinnerFirst = false
+	env.presentRule = nil
 	assert(TaskBetty.BestPresent(env, 10, function(i) return prices[i] end, 10000000, 40, "win") ~= 1, "then other presents")
 end
 
 
 function Test_WinDinnerHours()
-	assert(TaskBetty.DinnerFirst("win", 8, false), "morning, none given yet")
-	assert(not TaskBetty.DinnerFirst("win", 8, true), "given today")
-	assert(not TaskBetty.DinnerFirst("win", 15, false), "afternoon: other presents")
-	assert(not TaskBetty.DinnerFirst("win", 21, false), "evening: other presents")
-	assert(not TaskBetty.DinnerFirst("late", 8, false), "only playing to win")
+	LuaTest.AssertEquals("dinner", TaskBetty.WinPresentRule(true, 8, false), "before the office opens: the dinner")
+	LuaTest.AssertEquals("dinnerFirst", TaskBetty.WinPresentRule(true, 10, false), "morning, none given yet")
+	LuaTest.AssertEquals("others", TaskBetty.WinPresentRule(true, 10, true), "given today")
+	LuaTest.AssertEquals("others", TaskBetty.WinPresentRule(true, 13, false), "afternoon: a rival had it")
+	LuaTest.AssertEquals("dinner", TaskBetty.WinPresentRule(true, 16, true), "late afternoon: the dinner for tomorrow")
+	LuaTest.AssertEquals("dinner", TaskBetty.WinPresentRule(true, 21, true), "evening: the dinner for tomorrow")
+	LuaTest.AssertEquals(nil, TaskBetty.WinPresentRule(false, 8, false), "only with the switch")
 end
 
 
-function Test_WinKeepsSmallerReserve()
+-- expensive presents keep 2 days of fixed costs also when playing to win
+-- (1 day led into a money crisis)
+function Test_WinKeepsReserve()
 	local env = { love = 3000, fixedCosts = 1000000, personality = AIProfile.MakePersonality("Growth", "Expander", middleRnd),
 		crisis = false, givenCount = function() return 0 end, ownGivenCount = function() return 0 end }
 	local ring = { index = 8, price = 500000 }
-	assert(AIEvaluate.PresentWorth(env, ring, 1800000, 40, "late") <= 0, "late: 2 days of fixed costs left")
-	assert(AIEvaluate.PresentWorth(env, ring, 1800000, 40, "win") > 0, "win: 1 day is enough")
+	assert(AIEvaluate.PresentWorth(env, ring, 1800000, 40, "win") <= 0, "win: 2 days of fixed costs left")
+	assert(AIEvaluate.PresentWorth(env, ring, 2600000, 40, "win") > 0, "win: enough money")
 end
 
 
@@ -119,4 +123,59 @@ function Test_WinOldSaveGetsBasePhase()
 	player:AdvanceBasePhase(20)
 	LuaTest.AssertEquals("late", player.basePhase, "win saved: base late")
 	LuaTest.AssertEquals("win", player.phase, "win stays until UpdateWinMode decides")
+end
+
+
+-- with the switch on, the dinner (500) needs no reserve of fixed costs
+function Test_WinDinnerWithoutReserve()
+	local env = { love = 500, fixedCosts = 1000000, personality = AIProfile.MakePersonality("Growth", "Expander", middleRnd),
+		crisis = false, playToWin = false, givenCount = function() return 0 end, ownGivenCount = function() return 3 end }
+	local dinner = { index = 1, price = 500 }
+	assert(AIEvaluate.PresentWorth(env, dinner, 200000, 40, "mid") <= 0, "switch off: reserve first")
+	env.playToWin = true
+	assert(AIEvaluate.PresentWorth(env, dinner, 200000, 40, "mid") > 0, "switch on: the dinner anyway")
+	assert(AIEvaluate.PresentWorth(env, { index = 3, price = 30000 }, 200000, 40, "win") <= 0, "the novel still needs the reserve")
+	env.crisis = true
+	assert(AIEvaluate.PresentWorth(env, dinner, 200000, 40, "mid") > 0, "the dinner even in a crisis")
+	env.playToWin = false
+	assert(AIEvaluate.PresentWorth(env, dinner, 200000, 40, "mid") <= 0, "switch off: not in a crisis")
+end
+
+
+-- "others": never the dinner (it would block the slot all day); "dinner":
+-- only the dinner, nothing else
+function Test_WinPresentRules()
+	local env = { love = 3000, fixedCosts = 1000000, personality = AIProfile.MakePersonality("Growth", "Expander", middleRnd),
+		crisis = false, playToWin = true, givenCount = function() return 0 end, ownGivenCount = function() return 40 end }
+	local prices = {[0] = 99, 500, 1000, 30000, 60000, 80000, 100000, 250000, 500000, 1000000}
+	local priceOf = function(i) return prices[i] end
+	env.presentRule = "others"
+	assert(TaskBetty.BestPresent(env, 10, priceOf, 10000000, 40, "win") ~= 1, "others: no dinner")
+	env.presentRule = "dinner"
+	LuaTest.AssertEquals(1, TaskBetty.BestPresent(env, 10, priceOf, 10000000, 40, "win"), "dinner only")
+	env.love = 10000
+	LuaTest.AssertEquals(-1, TaskBetty.BestPresent(env, 10, priceOf, 10000000, 40, "win"), "dinner only, and none worth it")
+	env.love = 3000
+	-- a second novel of the day is rejected by Betty
+	env.presentRule = "others"
+	local pricesNovel = {[0] = 99, 500, 1000, 30000, 1e9, 1e9, 1e9, 1e9, 1e9, 1e9}
+	LuaTest.AssertEquals(3, TaskBetty.BestPresent(env, 10, function(i) return pricesNovel[i] end, 10000000, 40, "win"), "the novel")
+	env.givenToday = function(index) return index == 3 end
+	LuaTest.AssertEquals(-1, TaskBetty.BestPresent(env, 10, function(i) return pricesNovel[i] end, 10000000, 40, "win"), "not a second novel today")
+end
+
+
+-- the race for the dinner: from 8:40 with the dinner in hand until the
+-- office closes, not after giving or a rejection today
+function Test_WinDinnerRace()
+	assert(not TaskBetty.IsDinnerRace(true, 8, 39, true, false, false), "too early")
+	assert(TaskBetty.IsDinnerRace(true, 8, 40, true, false, false), "off to the door")
+	assert(TaskBetty.IsDinnerRace(true, 9, 0, true, false, false), "office open")
+	assert(TaskBetty.IsDinnerRace(true, 16, 30, true, false, false), "until it closes")
+	assert(not TaskBetty.IsDinnerRace(true, 17, 0, true, false, false), "closed")
+	assert(not TaskBetty.IsDinnerRace(true, 9, 0, false, false, false), "not carrying the dinner")
+	assert(not TaskBetty.IsDinnerRace(true, 9, 0, true, true, false), "given today")
+	assert(not TaskBetty.IsDinnerRace(true, 9, 0, true, false, true), "rejected today")
+	assert(not TaskBetty.IsDinnerRace(false, 9, 0, true, false, false), "only with the switch")
+	assert(TaskBetty.IsDinner(1) and not TaskBetty.IsDinner(3), "dinner is present 1")
 end

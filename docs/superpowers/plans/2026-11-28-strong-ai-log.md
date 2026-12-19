@@ -789,3 +789,31 @@ Serien je 8 × 150 Tage, hard; „one" = 1 × Siegmodus gegen 3 × ohne (Sitz ro
 - Hänger w5 run009 und Absturz w4 run002: KI-Thread in `st_StartProduction` → `CalculateCastFit` → `GetFinishedProductionProgrammeDataList` (`TList.Sort` endlos bzw. Zugriffsfehler).
 - Abstürze w3, w6: KI-Thread in `isRoomUnused`/`doLeaveRoom` → `TRoomBase.isOccupant` → `MapContains` (Zugriffsfehler).
 - Gemeinsame Ursache: Lua läuft im KI-Thread und ruft Spielfunktionen auf, während der Hauptthread dieselben Daten ändert (Caches, Raum-Belegung). **Offen**, Entscheidung Manuel.
+
+## 2026-12-19 – Siegmodus schneller: das Abendessen-Rennen um 9 Uhr
+
+Messung: 1 × Siegmodus gegen 3 × ohne, hard, Sitz rotiert, Seeds 14000–14003, Partie endet beim ersten Spieler mit 10 000 Liebe (`stopAtLove`). Neue Bench-Spalten `loveProgramme`, `loveNews`, `cultureBlocks` und eine Logzeile je Tag, wer welches Geschenk wann gab.
+
+**Befund (b0 = Stand vorher):** Betty öffnet um 9:00. Alle KIs brachten ihr Abendessen zwischen 9:02 und 9:16, die Siegmodus-KI bekam es an etwa jedem vierten Tag. Oft war sie zuerst da, trug aber ein Buch vom Vortag (nur ein Geschenk tragbar, ein zweites Buch am Tag lehnt Betty ab). Nach Ring und Sportwagen an zwei Tagen (Reserve 1 Tag Fixkosten) folgte eine Geldkrise, in der sie gar nichts schenkte, auch kein Abendessen für 500.
+
+| Variante | gültig | Siegmodus zuerst | Tag (Siegmodus zuerst) | Abendessen Siegmodus / andere |
+|---|---|---|---|---|
+| b0: Stand vorher | 7 | 4/7 | 72, 80, 86, 92 (Mittel 82,5); sonst ohne Siegmodus 99, 123, 134 | 13–39 / 7–41 |
+| b1: Kultur-Punkte mit festem Geldwert statt Anteil am Werbegeld | abgebrochen | – | – | Sendungs-Liebe bis Tag 55 nur 20–450 statt 1 200–2 700 (Erotik/Trash kaum noch bestraft) |
+| b2: alte Bewertung + fester Geldwert ×3 | 1 (abgebrochen) | 1/1 | 86 | wie b0 |
+| **b4:** b2 + Abendessen-Rennen und Geschenk-Regeln | 15 | 15/15 | 41–50, einmal 62 (Mittel 45,9) | 38–43 / 0–9 |
+| **b5 übernommen:** b4 ohne den festen Geldwert für Kultur | 12 | 12/12 | 39–53 (Mittel 45,2) | 36–44 / 0–5 |
+
+Übernommen (nur mit Schalter `aiPlayToWin`, in jeder Phase, auch in der Krise):
+- **Abendessen-Rennen** (`TaskBetty.IsDinnerRace`): mit dem Abendessen in der Hand ab 8:40 zu Bettys Tür (Priorität 1000, `ForceNextTask` um 8:40), dort bis 25 min vor dem geschlossenen Büro warten und jede Minute versuchen (`AIJobGoToRoom` liest `WaitBlockedMinutes`, `GoToRedoMinutes` der Aufgabe; Standard 10/10 wie vorher). Ergebnis: Abendessen um 9:01–9:03.
+- **Geschenk-Regeln** (`TaskBetty.WinPresentRule`): vor 9 Uhr und ab 16 Uhr nur das Abendessen (für die nächste Öffnung), vormittags zuerst das Abendessen, sonst andere Geschenke, aber nie das Abendessen (abgelehnt trüge es die KI den ganzen Tag) und kein zweites Buch am Tag.
+- **Abendessen ohne Reserve und auch in der Krise** (`WIN_PETTY_PRESENT_PRICE` 1000).
+- Reserve nach Geschenken im Siegmodus wieder 2 Tage Fixkosten (wie sonst; `WIN_PRESENT_RESERVE_DAYS` entfällt).
+
+Nicht übernommen: fester Geldwert für Betty-Punkte von Sendungen (b1, b2, b4 gegen b5: kein Gewinn).
+
+- Liebe der Siegmodus-KI beim Sieg (b5, Tag ≈ 45): Sendungen 1 000–3 000, Nachrichten 800–1 500, der Rest aus Geschenken, davon die Abendessen-Kette ≈ 6 000 (100 × (1,1^n − 1)).
+- Sitz 1 gewinnt etwas später (b5: 46–53, sonst 39–46). Ursache nicht untersucht.
+- Kontrolle Schalter aus (b4-hne, 20 × 28, Seeds wie w1-hne): hard +0,606, normal +0,196, easy −0,348, ref −0,454 – wie w1-hne (+0,561, +0,299, −0,350, −0,510).
+- Abstürze: b4 1 von 16 (KI-Thread in `st_StartProduction` → `CalculateCastFit` → `GenerateProducedProgrammesCache`, bekannte Thread-Ursache), b5 4 von 16 noch nicht ausgewertet.
+- Tests: Lua 101/101, gesamt nur die 11 bekannten Fehler.

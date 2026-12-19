@@ -1062,8 +1062,8 @@ function AIJobGoToRoom:OnBeginEnterRoom(roomId, result)
 		end
 	elseif(resultId == TVT.RESULT_NOTALLOWED) then
 		local blockedMinutes = TVT.TimeToMinutes( TVT.GetRoomBlockedTimeString(roomId) )
-		--if blocked shorter than 10 minutes, we will wait
-		if TVT.IsRoomBlocked(roomId) == 1 and blockedMinutes <= 10 then
+		--if blocked shorter than 10 minutes (or the task's own limit), we will wait
+		if TVT.IsRoomBlocked(roomId) == 1 and blockedMinutes <= self:WaitBlockedMinutes() then
 			self:LogInfo("BeginEnterRoom: Room blocked short enough! ... waiting a bit. Blocked for " .. blockedMinutes .. " minute(s).")
 		else
 			self:LogInfo("BeginEnterRoom: Room enter forbidden or room blocked and waiting time too long: " .. blockedMinutes .. " minute(s).")
@@ -1175,7 +1175,7 @@ function AIJobGoToRoom:Tick()
 		--TODO set CheckRoomBlocked to true initially and set it to false once the elevator is entered
 		if (self.TargetRoom >= 0) and self.CheckRoomBlocked and TVT.IsRoomBlocked(self.TargetRoom) == 1 then
 			local blockedMinutes = TVT.TimeToMinutes( TVT.GetRoomBlockedTimeString(self.TargetRoom) )
-			if blockedMinutes <= 10 then
+			if blockedMinutes <= self:WaitBlockedMinutes() then
 				self:LogInfo("Target room is blocked but soon reopening.")
 			else
 				self:LogInfo("Target room is blocked ... cancelling task.")
@@ -1184,8 +1184,19 @@ function AIJobGoToRoom:Tick()
 			end
 		end
 
-		self:ReDoCheck(10, 10)
+		self:ReDoCheck(self:RedoMinutes(), 10)
 	end
+end
+
+
+-- a task may wait longer in front of a blocked room and try to enter
+-- more often (TaskBetty: the dinner when Betty's office opens)
+function AIJobGoToRoom:WaitBlockedMinutes()
+	return (self.Task and self.Task.WaitBlockedMinutes) or 10
+end
+
+function AIJobGoToRoom:RedoMinutes()
+	return (self.Task and self.Task.GoToRedoMinutes) or 10
 end
 -- <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
 

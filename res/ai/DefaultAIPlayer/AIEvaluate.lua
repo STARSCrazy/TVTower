@@ -1607,7 +1607,7 @@ AIEvaluate.PRESENT_KNOWLEDGE = {
 	[0] = { love = -250, factor = 1.5 },  -- feet spray
 	[1] = { love = 10, factor = 1.1, own = true }, -- dinner (own count; once a day for all channels)
 	[2] = { love = -500, factor = 1.5 },  -- nose operation
-	[3] = { love = 100, factor = 0.95 },  -- novel (once a day per channel)
+	[3] = { love = 100, factor = 0.95, oncePerDay = true },  -- novel (once a day per channel)
 	[4] = { love = 150, factor = 0.80 },  -- pearl necklace
 	[5] = { love = -500, factor = 1.5 },  -- fur coat
 	[6] = { love = -700, factor = 1.5 },  -- diamond necklace
@@ -1623,7 +1623,9 @@ AIEvaluate.MONEY_PER_LOVE = 300
 -- love gained also lowers the love of the others by 0.75 x gain in total
 -- (TBetty.AdjustLove); counted as this share of the gain
 AIEvaluate.LOVE_RIVAL_SHARE = 0.25
--- days of fixed costs that must be left after buying a present
+-- days of fixed costs that must be left after buying a present (also
+-- playing to win - bench: with 1 day a ring and a sports car on two days
+-- led into a money crisis and four days without dinner)
 AIEvaluate.PRESENT_RESERVE_DAYS = 2
 
 
@@ -1663,10 +1665,12 @@ end
 function AIEvaluate.PresentWorth(env, present, money, image, phase)
 	if present == nil or present.price == nil or present.price < 0 then return -1 end
 	local refused = -present.price - 1
-	if env.crisis then return refused end
-	local reserveDays = AIEvaluate.PRESENT_RESERVE_DAYS
-	if phase == "win" then reserveDays = AIEvaluate.WIN_PRESENT_RESERVE_DAYS end
-	local reserve = reserveDays * math.max(0, env.fixedCosts or 0)
+	-- with the switch on, a petty present (the dinner) even in a crisis
+	local petty = env.playToWin and present.price <= AIEvaluate.WIN_PETTY_PRESENT_PRICE
+	if env.crisis and not petty then return refused end
+	local reserve = AIEvaluate.PRESENT_RESERVE_DAYS * math.max(0, env.fixedCosts or 0)
+	-- ... and needs no reserve
+	if petty then reserve = 0 end
 	if (money or 0) - present.price < reserve then return refused end
 
 	local gain = AIEvaluate.PresentLoveGain(env, present.index)
@@ -1708,15 +1712,21 @@ AIEvaluate.WIN_MIN_NET_MONEY = 500000
 -- share of that needed to stay in the win phase (no flipping every hour)
 AIEvaluate.WIN_STAY_SHARE = 0.5
 -- playing to win, the dinner of the day comes first until this hour
--- (TaskBetty.BestPresent, env.dinnerFirst): every own dinner raises all
+-- (TaskBetty.BestPresent, env.presentRule): every own dinner raises all
 -- later ones (and lowers the rivals), Betty takes one a day for all
 -- channels. Bench: without it the win AI carried expensive presents and
 -- gave 8-28 dinners in 150 days, the others 40-50; late dinners
 -- (10 x 1.1^45 = 700 love) then overtook it. Dinner first all day long
 -- (x10 value) blocked all other presents.
 AIEvaluate.WIN_DINNER_HOUR = 12
--- days of fixed costs left after a present while playing to win
-AIEvaluate.WIN_PRESENT_RESERVE_DAYS = 1
+-- playing to win, other presents are bought only before this hour (Betty's
+-- office is open until 16:59); later only the dinner for the next day.
+-- Bench: a novel carried over midnight cost the dinner of the next day.
+AIEvaluate.WIN_LAST_PRESENT_HOUR = 16
+-- with the switch on, presents up to this price (the dinner: 500) need
+-- no reserve and are bought even in a crisis: the dinner chain should not
+-- wait for the money of a day
+AIEvaluate.WIN_PETTY_PRESENT_PRICE = 1000
 -- extra weight of culture news (Betty points) while playing to win
 AIEvaluate.WIN_CULTURE_NEWS = 2
 -- extra attractivity of culture scripts while playing to win

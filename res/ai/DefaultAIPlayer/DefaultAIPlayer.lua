@@ -1214,6 +1214,12 @@ function OnMinute(number)
 		player:UpdateWinMode()
 	end
 
+	-- playing to win: off to Betty's door with the dinner (TaskBetty.IsDinnerRace)
+	if minute == TaskBetty.RACE_MINUTE and player.hour == TaskBetty.RACE_HOUR and player.playToWin then
+		local betty = player.TaskList[_G["TASK_BETTY"]]
+		if betty and betty:IsRacing() and player.CurrentTask ~= betty then player:ForceNextTask() end
+	end
+
 	if minute == 6 then
 		local task = player.TaskList[_G["TASK_SCHEDULE"]]
 		if task then
