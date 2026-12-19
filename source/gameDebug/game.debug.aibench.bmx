@@ -37,6 +37,8 @@
 '   freshAI        optional: 1 = loaded savegames start fresh AIs (default 1)
 '   startYear      optional: start year of new games (default 1985)
 '   maxRealMinutes optional: quit after this many real minutes (default 0 = off)
+'   stopAtLove     optional: quit after the row of the first day on which a
+'                  player has this much Betty love (10000 = Betty won, 0 = off)
 '   watchdogSeconds optional: hang watchdog - main loop without heartbeat or
 '                  one AI event running longer than this writes
 '                  logfiles/hang-*.dmp/.txt and exits with code 0x48414E47
@@ -94,6 +96,11 @@ Type TAIBench
 	'cumulative counters per player
 	Field contractsDone:Int[4]
 	Field contractsFailed:Int[4]
+	'Betty's love from broadcasts since the start (as TBetty scores them)
+	'and broadcast culture programme blocks
+	Field loveProgramme:Int[4]
+	Field loveNews:Int[4]
+	Field cultureBlocks:Int[4]
 	Field luaErrorsBase:Int[4]
 	'last seen AI object and its counters (AIs are replaced on bankruptcy)
 	Field lastAI:TAiBase[4]
@@ -377,6 +384,8 @@ Type TAIBench
 		_eventListeners :+ [ EventManager.registerListenerMethod(GameEventKeys.Game_OnMinute, Self, "OnMinute") ]
 		_eventListeners :+ [ EventManager.registerListenerMethod(GameEventKeys.AdContract_OnFinish, Self, "OnAdContract") ]
 		_eventListeners :+ [ EventManager.registerListenerMethod(GameEventKeys.AdContract_OnFail, Self, "OnAdContract") ]
+		_eventListeners :+ [ EventManager.registerListenerMethod(GameEventKeys.Broadcasting_BeforeFinishAllProgrammeBlockBroadcasts, Self, "OnProgrammeBlocks") ]
+		_eventListeners :+ [ EventManager.registerListenerMethod(GameEventKeys.Broadcasting_BeforeFinishAllNewsShowBroadcasts, Self, "OnNewsShows") ]
 
 		Local watchdogSeconds:Int = config.GetInt("watchdogSeconds", 60)
 		If watchdogSeconds > 0 Then TVTCrash_StartWatchdog(watchdogSeconds)
@@ -401,6 +410,27 @@ Type TAIBench
 		Else
 			contractsFailed[contract.owner-1] :+ 1
 		EndIf
+	End Method
+
+
+	Method OnProgrammeBlocks:Int(triggerEvent:TEventBase)
+		Local broadcasts:TBroadcastMaterial[] = TBroadcastMaterial[](triggerEvent.GetData().Get("broadcasts"))
+		Local hour:Int = triggerEvent.GetData().GetInt("hour", -1)
+		For Local material:TBroadcastMaterial = EachIn broadcasts
+			If material.owner < 1 Or material.owner > 4 Then Continue
+			loveProgramme[material.owner-1] :+ TBetty.CalculateProgrammeScore(material, hour)
+			Local programme:TProgramme = TProgramme(material)
+			If programme And programme.data.HasFlag(TVTProgrammeDataFlag.CULTURE) Then cultureBlocks[material.owner-1] :+ 1
+		Next
+	End Method
+
+
+	Method OnNewsShows:Int(triggerEvent:TEventBase)
+		Local broadcasts:TBroadcastMaterial[] = TBroadcastMaterial[](triggerEvent.GetData().Get("broadcasts"))
+		For Local newsShow:TNewsShow = EachIn broadcasts
+			If newsShow.owner < 1 Or newsShow.owner > 4 Then Continue
+			loveNews[newsShow.owner-1] :+ TBetty.CalculateNewsShowScore(newsShow)
+		Next
 	End Method
 
 
@@ -448,6 +478,7 @@ Type TAIBench
 
 		SampleAI()
 		WriteRows(day, GetWorldTime().GetDay(eventTime) - 1)
+		LogDinners(day - 1)
 
 		Local realSeconds:Float = (Time.MilliSecsLong() - dayRealTime) / 1000.0
 		Log("day " + day + " done in " + StringHelper.printf("%.1f", [String(realSeconds)]) + " s (minutes=" + dayMinutes + ")")
@@ -476,8 +507,33 @@ Type TAIBench
 		Next
 
 		If day >= days Then SetState(STATE_QUIT)
+		'stopAtLove: quit as soon as one player has this much love (Betty won)
+		Local stopAtLove:Int = config.GetInt("stopAtLove", 0)
+		If stopAtLove > 0
+			For Local playerID:Int = 1 To 4
+				If GetBetty().GetInLove(playerID) >= stopAtLove
+					Log("player " + playerID + " reached Betty love " + GetBetty().GetInLove(playerID) + " on day " + day + ": stopping")
+					SetState(STATE_QUIT)
+					Exit
+				EndIf
+			Next
+		EndIf
 		DebugFailures(day)
 		Return True
+	End Method
+
+
+	'who gave Betty the dinner of that game day (days run) and when
+	'(once a day for all channels), and all other presents of the day
+	Method LogDinners(daysRun:Int)
+		Local text:String
+		For Local playerID:Int = 1 To 4
+			For Local action:TBettyPresentGivingAction = EachIn GetBetty().GetPresentHistory(playerID)
+				If GetWorldTime().GetDaysRun(action.time) <> daysRun Then Continue
+				text :+ " P" + playerID + ":" + action.present.index + "@" + GetWorldTime().GetFormattedTime(action.time)
+			Next
+		Next
+		If text Then Log("presents day " + daysRun + ":" + text)
 	End Method
 
 
@@ -549,7 +605,7 @@ Type TAIBench
 			Return
 		EndIf
 		If isNew
-			stream.WriteLine("run,day,player,script,skill,styles,money,credit,netWorth,primeShare,totalShare,image,reach,bettyLove,contractsDone,contractsFailed,outageHours,luaErrors,aiTickMs,bankruptcies,minutes,aiTicks,aiMaxQueue,penalties,adIncome,creditInterest,stations,crisisEntries,crisisHours,bettyPresents,bettySpend,sabotages,sabotageTargets,productions,winDay,bettyDinners,castSlots,castReused")
+			stream.WriteLine("run,day,player,script,skill,styles,money,credit,netWorth,primeShare,totalShare,image,reach,bettyLove,contractsDone,contractsFailed,outageHours,luaErrors,aiTickMs,bankruptcies,minutes,aiTicks,aiMaxQueue,penalties,adIncome,creditInterest,stations,crisisEntries,crisisHours,bettyPresents,bettySpend,sabotages,sabotageTargets,productions,winDay,bettyDinners,castSlots,castReused,loveProgramme,loveNews,cultureBlocks")
 		EndIf
 
 		Local primeShare:Float[4]
@@ -611,7 +667,8 @@ Type TAIBench
 				String(totalFinance.expense_penalty), String(totalFinance.income_ads), ..
 				String(totalFinance.expense_creditInterest), String(GetStationMap(playerID).GetStationCount()), ..
 				crisisEntries, crisisHours, ..
-				goalFields[0], goalFields[1], goalFields[2], goalFields[3], goalFields[4], goalFields[5], goalFields[6], goalFields[7], goalFields[8] ..
+				goalFields[0], goalFields[1], goalFields[2], goalFields[3], goalFields[4], goalFields[5], goalFields[6], goalFields[7], goalFields[8], ..
+				String(loveProgramme[i]), String(loveNews[i]), String(cultureBlocks[i]) ..
 			]
 			stream.WriteLine(",".Join(fields))
 		Next

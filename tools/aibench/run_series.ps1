@@ -142,6 +142,8 @@ if ((Test-Path $runsCsv) -and ((Get-Content $runsCsv -TotalCount 1) -ne $runsHea
 if (-not (Test-Path $runsCsv)) { $runsHeader | Out-File -Encoding utf8 $runsCsv }
 $invalidCsv = [IO.Path]::ChangeExtension($seriesCsv, ".invalid.csv")
 $targetDays = [int](Get-BenchValue $base "days" "28")
+# stopAtLove: a run that ended early because Betty was won is complete
+$stopAtLove = [int](Get-BenchValue $base "stopAtLove" "0")
 $baseSaveName = Get-BenchValue $base "saveName" "phase"
 $invalidRuns = [System.Collections.Generic.List[string]]::new()
 $hangExitCode = 0x48414E47
@@ -211,14 +213,18 @@ function Complete-Run($job, [int]$timedOut) {
 	}
 	$exitCode = $job.Process.ExitCode
 	$lastDay = 0
+	$loveReached = $false
 	if (Test-Path $job.Csv) {
-		foreach ($row in (Import-Csv $job.Csv)) { $lastDay = [math]::Max($lastDay, [int]$row.day) }
+		foreach ($row in (Import-Csv $job.Csv)) {
+			$lastDay = [math]::Max($lastDay, [int]$row.day)
+			if ($stopAtLove -gt 0 -and [int]$row.bettyLove -ge $stopAtLove) { $loveReached = $true }
+		}
 	}
 	$reason = ""
 	if ($timedOut) { $reason = "timeout"; $failures.timeout++ }
 	elseif ($exitCode -eq $hangExitCode) { $reason = "hang"; $failures.hang++ }
 	elseif ($null -eq $exitCode -or $exitCode -ne 0) { $reason = ("crash (exit 0x{0:X8})" -f [int]$exitCode); $failures.crash++ }
-	elseif ($lastDay -lt $targetDays) { $reason = "incomplete (day $lastDay of $targetDays)"; $failures.incomplete++ }
+	elseif ($lastDay -lt $targetDays -and -not $loveReached) { $reason = "incomplete (day $lastDay of $targetDays)"; $failures.incomplete++ }
 	if ($reason -and $reports.Count -gt 0) { $reason += " [reports: $($reports.Count) files in dumps/]" }
 	$valid = [int]($reason -eq "")
 	if ($valid) {

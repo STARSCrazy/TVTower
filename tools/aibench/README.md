@@ -94,6 +94,7 @@ CSV-Spalte `styles` (`-` bei der Referenz-KI).
 | `productions` | gestartete Eigenproduktionen, nur aktuelle KI |
 | `winDay, bettyDinners` | Tag des ersten Wechsels in den Siegmodus (`-` nie, Schalter `aiPlayToWin`) und eigene Abendessen für Betty, nur aktuelle KI |
 | `castSlots, castReused` | Rollen der geplanten Eigenproduktionen und davon an Leute früherer eigener Produktionen vergeben (Engine, `sm_PlanProduction`) |
+| `loveProgramme, loveNews, cultureBlocks` | Betty-Punkte aus Sendungen und aus Nachrichten seit Spielstart (wie `TBetty` sie wertet, ohne Deckel bei 10 000) und gesendete Kultur-Programmblöcke (Engine) |
 | `minutes, aiTicks, aiMaxQueue` | Spielminuten des Tages, davon von der KI verarbeitete Ticks, größte Ereignis-Warteschlange (Kontrolle fürs Tempo) |
 
 KI-Rechenzeit: Spätere Aufgaben vergleichen `aiTickMs` aus dieser CSV
