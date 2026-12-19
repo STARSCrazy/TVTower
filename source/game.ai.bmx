@@ -92,11 +92,17 @@ Type TAi Extends TAiBase
 			return
 		endif
 
+		'handle events only while the main thread waits for the AIs: game
+		'and AI never change game data at the same time (TWorldLock)
+		TWorldLock.Enter()
+		_busy = True
 		Local nextEvent:TAIEvent = PopNextEvent()
 		While nextEvent
 			HandleAIEvent(nextEvent)
 			nextEvent = PopNextEvent()
 		Wend
+		_busy = False
+		TWorldLock.Leave()
 	End Method
 	
 	

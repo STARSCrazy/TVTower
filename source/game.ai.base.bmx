@@ -3,6 +3,7 @@ Import Brl.Threads
 Import "Dig/base.util.time.bmx"
 Import "Dig/base.util.luaengine.bmx"
 Import "game.crashreport.bmx"
+Import "game.worldlock.bmx"
 
 Const THREADED_AI_DISABLED:int = False
 
@@ -48,10 +49,15 @@ Type TAiBase
 	Field _callLuaFunctionMutex:TMutex = CreateMutex() {nosave}
 	Field _eventQueueMutex:TMutex = CreateMutex() {nosave}
 	Field _updateThreadExit:int = False {nosave}
+	'the update thread handles events (from taking them out of the queue
+	'until the last one is done; see WaitForIdle)
+	Field _busy:Int = False {nosave}
 	Field paused:int = False
 
 	'easier access from outside
 	Global _updateThreads:TThread[4] {nosave}
+	'started AIs (by player), for WaitForIdle
+	Global _startedAIs:TAiBase[4] {nosave}
 
 	Global AiRunning:Int = true
 
@@ -316,6 +322,8 @@ endrem
 		LoadLuaScript(scriptFileName)
 
 		started = True
+		If _startedAIs.length < playerID Then _startedAIs = _startedAIs[.. playerID]
+		_startedAIs[playerID-1] = self
 
 		If not THREADED_AI_DISABLED
 			TLogger.Log("TAiBase #" + playerID, "Creating update thread", LOG_DEBUG)
@@ -332,9 +340,12 @@ endrem
 	Method Stop()
 		TLogger.Log("TAiBase #" + playerID, "Stopping", LOG_DEBUG)
 		started = False
+		If _startedAIs.length >= playerID And _startedAIs[playerID-1] = self Then _startedAIs[playerID-1] = Null
 
 		If not THREADED_AI_DISABLED and _updateThreads[playerID-1]
 			_updateThreadExit = True
+			'the thread may wait for the game data lock to handle its events
+			Local lockDepth:Int = TWorldLock.Suspend()
 			
 			Local startStop:Long = Time.GetTimeGone()
 			Repeat
@@ -353,6 +364,7 @@ endrem
 					exit
 				EndIf
 			Forever
+			TWorldLock.Resume(lockDepth)
 			
 			If not TryLockMutex(_callLuaFunctionMutex)
 				TLogger.Log("TAiBase #" + playerID, "-  Mutex _callLuaFunctionMutex still locked!", LOG_DEBUG)
@@ -459,6 +471,52 @@ endrem
 			'received command to exit the thread
 			if aiBase._updateThreadExit then exit
 		Forever
+	End Function
+
+
+	'whether the AI thread handles events or will handle queued ones (a
+	'paused or stopped AI keeps its queue until it runs again)
+	Method HasWork:Int()
+		If THREADED_AI_DISABLED Then Return False
+		If _busy Then Return True
+		Return started And IsActive() And GetNextEventCount() > 0
+	End Method
+
+
+	'lets the AI threads handle their queued events: releases the game
+	'data lock (TWorldLock) and waits until no started AI has events left.
+	'Returns False if timeoutMs (>= 0) passed first.
+	Function WaitForIdle:Int(timeoutMs:Int = -1)
+		If THREADED_AI_DISABLED Or Not AiRunning Then Return True
+		If AllIdle() Then Return True
+
+		Local lockDepth:Int = TWorldLock.Suspend()
+		Local start:Int = Millisecs()
+		Local done:Int
+		Repeat
+			done = True
+			For Local ai:TAiBase = EachIn _startedAIs
+				'paused AIs keep their events (handled when resumed)
+				If ai And ai.HasWork()
+					'hang reports: which AI the main loop waits for
+					TVTCrash_MainWaits(ai.playerID, ai.GetNextEventCount())
+					done = False
+					Exit
+				EndIf
+			Next
+			If Not done And timeoutMs >= 0 And Millisecs() - start > timeoutMs Then Exit
+		Until done
+		TVTCrash_MainWaits(0, 0)
+		TWorldLock.Resume(lockDepth)
+		Return done
+	End Function
+
+
+	Function AllIdle:Int()
+		For Local ai:TAiBase = EachIn _startedAIs
+			If ai And ai.HasWork() Then Return False
+		Next
+		Return True
 	End Function
 
 
