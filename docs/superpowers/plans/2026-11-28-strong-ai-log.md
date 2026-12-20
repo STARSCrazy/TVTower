@@ -869,3 +869,5 @@ Langfristig (c5-long gegen c6-long, 8 × 90 Tage ohne Stopp, Seeds 14000–14001
 | 90 | 83,8 / 85,1 Mio. | 70,5 / 70,8 Mio. | 0,207 / 0,204 |
 
 Kein Nachteil auf lange Sicht (Unterschiede im Rauschen, keine Pleite). Beide Siegmodus-Stände liegen wirtschaftlich deutlich hinter den KIs ohne Schalter (Tag 90 Reinvermögen ≈ 85 gegen ≈ 159 Mio., Score −0,6 bis −0,7 gegen +0,2): der Preis des Siegmodus, nicht der Abendessen-Änderung. In den langen Partien Sieg-Tag 41,0 (c6) gegen 45,1 (c5). Abstürze: 0 in 32 Partien. Tests: Lua 105/105.
+
+Handtest 2026-12-20: normales Spiel mit Bild (Release-Build mit Spieldaten-Sperre) gestartet, gespielt, gespeichert und geladen. Läuft.
